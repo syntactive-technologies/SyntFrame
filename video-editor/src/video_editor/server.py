@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 
 from mcp.server.mcpserver import MCPServer
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from . import config, project
 from .media import ffmpeg as ffmpeg_runner
@@ -27,6 +30,9 @@ from .tools import (
 )
 
 log = logging.getLogger("video_editor")
+
+_STARTED_MONOTONIC = time.monotonic()
+_selfcheck_report: dict | None = None
 
 SERVER_NAME = "video-editor"
 SERVER_VERSION = "0.1.0"
@@ -68,7 +74,7 @@ SERVER_INSTRUCTIONS = (
 def create_server() -> MCPServer:
     """Build the MCPServer and register all tool modules (M3 inspection, M4
     editing/outputs/effects, captions, media composition, audio analysis,
-    asset registry, M5.1 timeline projects)."""
+    asset registry, M5.1 timeline projects) and the /health HTTP endpoint."""
     server = MCPServer(
         name=SERVER_NAME,
         version=SERVER_VERSION,
@@ -84,11 +90,35 @@ def create_server() -> MCPServer:
     analysis.register(server)
     registry.register(server)
     timeline.register(server)
+    _register_http_routes(server)
     return server
+
+
+def _register_http_routes(server: MCPServer) -> None:
+    """Attach plain-HTTP endpoints that sit next to the MCP transport.
+
+    The MCP SDK serves these custom routes on both HTTP transports
+    (streamable-http and sse) without authorization; they are inert under
+    stdio, where no HTTP server exists.
+    """
+
+    @server.custom_route("/health", methods=["GET"], name="health")
+    async def health(request: Request) -> Response:
+        """Liveness probe returning a small JSON payload for browser/curl."""
+        return JSONResponse(
+            {
+                "status": "ok",
+                "service": SERVER_NAME,
+                "version": SERVER_VERSION,
+                "uptime_seconds": round(time.monotonic() - _STARTED_MONOTONIC, 3),
+                "selfcheck": _selfcheck_report,
+            }
+        )
 
 
 def startup_selfcheck() -> dict:
     """Create project dirs and probe FFmpeg reachability; return a report."""
+    global _selfcheck_report
     report: dict = {
         "project_root": str(project.PROJECT_ROOT),
         "ffmpeg": "unavailable",
@@ -103,6 +133,7 @@ def startup_selfcheck() -> dict:
     except config.ToolchainError as exc:
         report["ffmpeg"] = f"unavailable: {exc}"
         log.warning("toolchain unavailable: %s", exc)
+    _selfcheck_report = report
     return report
 
 
