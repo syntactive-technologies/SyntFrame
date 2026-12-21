@@ -1,0 +1,190 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning follows semantic versioning once the first release is cut.
+
+## [Unreleased]
+
+### Added
+
+- Project scaffolding under `video-editor/`: input/output trees, `src/`,
+  `tests/`, `docs/`, progress-tracking files, `requirements.txt`.
+- Documentation: `README.md`, `docs/ARCHITECTURE.md`, `docs/MCP_TOOLS.md`,
+  `docs/USAGE.md`, `PROJECT_STATUS.md`, `DECISIONS.md`, `TODO.md`.
+- **M2 — MCP server:** `run_server.py` bootstrap (stdio default, `--http`
+  test flag), `src/video_editor/` package (`server.py` with `MCPServer` +
+  startup self-check, `project.py` path containment, `config.py` FFmpeg
+  discovery with `VIDEO_EDITOR_FFMPEG`/`VIDEO_EDITOR_FFPROBE` overrides,
+  `media/ffmpeg.py` argv subprocess wrapper), `.gitignore`, and test suites
+  `tests/test_path_safety.py`, `tests/test_config_ffmpeg.py`,
+  `tests/smoke_http_server.py`.
+- **M3 — inspection tools:** `src/video_editor/tools/` package with
+  `inspection.py` exposing three read-only MCP tools registered from
+  `create_server()` — `list_input_files(category?)` (recursive footage +
+  resource inventory), `get_media_info(path)` (ffprobe-based typed summary
+  with path containment), `get_project_status()` (live server/directory/
+  toolchain/input/output state). Anticipated failures return actionable
+  `is_error` messages (D-011). New tests: `tests/test_inspection_tools.py`.
+- **Effects tools:** `extract_thumbnail`, `apply_color`, `set_volume`,
+  `fade`, `scale_video` (`src/video_editor/tools/effects.py`), plus
+  `combine_effects(input, effects[])` — several effects on one input in a
+  single render; `color`/`fade`/`scale`/`volume` objects are joined into one
+  FFmpeg filtergraph, applied in order.
+- **Output management tools:** `delete_output(name)` (permanent deletion of
+  one file in `output/`) and `rename_output(name, new_name)` (same-directory
+  rename; refuses an existing target, consistent with D-003). Both go through
+  `project.resolve_output_name` (bare filename, containment). New tests:
+  `tests/test_output_management.py`. Server tool count is now 15.
+
+- **Blur and sharpen effect tools:** `apply_blur(input, sigma?, output_name?)`
+  (Gaussian blur, FFmpeg `gblur`; sigma > 0 and <= 100, default 5) and
+  `apply_sharpen(input, amount?, output_name?)` (unsharp mask, FFmpeg
+  `unsharp`; fixed 5x5 luma kernel, amount > 0 and <= 5, default 1.0). Both
+  also work inside `combine_effects` as `blur`/`sharpen` spec objects.
+  Server tool count is now 17.
+- **Captions tool:** `add_captions(input, captions[], output_name?)` burns
+  per-caption subtitles into one render (FFmpeg `drawtext`, one filter per
+  caption timed with `enable='between(t,...)'`). Each caption object:
+  required `text`, `start`, `end` (seconds; `end` clamps to the probed
+  duration, a caption starting past the end is an error); optional `font`
+  (installed font name or font file path — resolved against the Windows
+  Fonts directory via a friendly alias table), `size` (px, 1–1000), `color`,
+  `outline_width` (0–20), `outline_color`, `box_color` (background box), and
+  `align` (top/center/bottom). Caption text is written to temporary
+  `textfile`s so quotes, colons, commas, and unicode never touch filtergraph
+  escaping. The `effects` key is reserved for a future per-caption effect
+  release and is rejected today. New tests: `tests/test_captions.py`. Server
+  tool count is now 18.
+- **Resource-library expansion:** new `input/resources/music/` and
+  `input/resources/sound_effects/` categories (media files gitignored),
+  feeding the composition tool below.
+- **Media-composition tool:** `compose_media(input, music?, sound_effects?,
+  images?, output_name?)` layers resource-library media onto footage in a
+  single FFmpeg render (one re-encode). `music`: `{file, mode?, volume?,
+  start?}` — one background track, `mix` (default) over the existing audio or
+  `replace` for it, looped to cover the full duration, volume 0–2 (default
+  0.5 mix / 1.0 replace), optional `start` offset. `sound_effects`: a list of
+  `{file, start, volume?}` clips layered additively on top of the audio via
+  `adelay`. `images`: a list of `{file, start, end?, mode?, position?,
+  width_pct?}` stills — `full` cover-crops to the frame, `embed` (default)
+  draws a picture-in-picture box (`position` corner/center, `width_pct`
+  5–100 of frame width, default 30) timed with `enable='between(t,...)'`. At
+  least one section is required; resource files resolve through the same
+  input containment rules (D-005) and are validated by probe (audio/image
+  streams required). New tests: `tests/test_compose_media.py`. Server tool
+  count is now 19.
+- **Crop and preview tools:** `crop_video(input, x, y, width, height,
+   scale_width?, scale_height?, output_name?)` crops a rectangular region
+   out of a clip and re-encodes it (libx264 CRF 18 + AAC 192k, audio
+   preserved). Offsets must be whole numbers >= 0 and the box must fit
+   inside the probed source frame; the optional `scale_width`/`scale_height`
+   rescale the crop (a missing dimension keeps the cropped aspect ratio and
+   is forced even). `preview_frames(input, timestamps[], tile_width?,
+   columns?, output_name?)` extracts one frame per timestamp and tiles them
+   into a single contact-sheet PNG via one `xstack` graph — no video
+   re-encode. Timestamps must be finite and >= 0, values at or past the end
+   are clamped to the last frame; tiles are scaled to `tile_width` px
+   (default 480, >= 2) keeping the source aspect ratio and arranged
+   `columns` per row (default: up to 4). Both default to
+   `<input stem>_cropped.mp4` / `<input stem>_preview.png` and refuse
+    overwrite (D-003). New tests: `tests/test_crop_preview.py`. Server tool
+    count is now 21.
+
+- **Asset registry tools (D-018):** `src/video_editor/asset_registry.py`
+  keeps a persistent provenance registry in `.registry/assets.json`
+  (atomic writes, process lock, corrupt-file tolerance) and
+  `src/video_editor/tools/registry.py` registers four tools —
+  `register_asset(path, sources?, notes?)` (record a file with lineage
+  sources; re-registering bumps the version; self-sources rejected),
+  `list_assets(kind?, status?)` (filter by `input`/`output` and live
+  status `ok`/`missing`/`renamed`/`deleted`), `get_asset_info(path)`
+  (single entry with live status), and `get_asset_history(path)`
+  (transitive lineage chain, BFS + cycle-safe; unregistered sources are
+  reported as stubs). Paths are project-relative POSIX strings resolved
+  through the same asset roots as inputs, so previous renders under
+  `output/` can be chained. The registry is advisory — no media tool
+  depends on it. New tests: `tests/test_asset_registry.py`. Server tool
+  count is now 26.
+- **Timeline tools (M5.1):** `src/video_editor/timeline.py` stores project
+  plans as JSON under `projects/<name>.json` and
+  `src/video_editor/tools/timeline.py` registers six tools —
+  `create_timeline_project(name)`, `add_timeline_clip(name, path, label?)`
+  (clips are path references with probe snapshots; media is never moved or
+  copied; the same file may be added twice), `build_timeline(name,
+  clip_ids[], output_name?)` (renders through the D-013 join strategy —
+  stream copy when compatible, else a normalizing re-encode with silent
+  audio added; clips are re-probed at build time per D-021; a
+  post-render project-record failure is reported as `build_warning` and
+  never fails the tool per D-019), `list_timeline_projects()`,
+  `get_timeline_project(name)`, and `delete_timeline_project(name)`
+  (renders in `output/` are kept). Default output name is
+  `<project>_timeline.mp4`; renders never overwrite (D-003). New tests:
+  `tests/test_timeline.py`. Server tool count is now 32.
+
+### Verified
+
+- **M0 — MCP server runnability:** minimal `MCPServer` (mcp SDK 2.3.0, v2
+  API) completed a full protocol cycle — `initialize`, `tools/list`,
+  `tools/call` — against an SDK client over streamable-HTTP transport on
+  `127.0.0.1:8765/mcp`. Temporary probe files removed afterwards.
+- Environment: Python 3.14.3 venv; mcp 2.3.0; FFmpeg/ffprobe
+  `2024-10-17-git-e1d1ba4cbc-full_build-www.gyan.dev` (gyan.dev full build)
+  on PATH.
+- **M2 — MCP server verified (2026-12-18):** path-containment suite 10/10
+  (junction-escape check skipped — sandbox denies `mklink /J`); FFmpeg
+  discovery/wrapper suite 6/6 against the real toolchain; HTTP smoke test
+  spawned the real server and completed `initialize` + `tools/list`
+  (`video-editor v0.1.0`, empty tool list as expected for M2).
+- Sandbox behavior (corrected): confined shell can write/list/execute within
+  the workspace **and** capture subprocess piped stdio — the earlier
+  named-pipes denial claim was retracted after direct probing. Agent-side
+  testing still uses the HTTP transport (D-007) to exercise the real server
+  stack end-to-end.
+- **M3 — inspection tools verified (2026-12-18):** in-process suite 10/10
+  (lavfi fixture generation; listing all/category/bad-category; probe of a
+  2 s 320×240 clip — h264, aac, 25 fps, 2.0 s duration; traversal /
+  outside-input / missing-file error paths; status payload). Full suite
+  re-run green (path safety 10/10, FFmpeg/config 6/6); HTTP smoke test
+  extended and passing — `tools/list` returns exactly the three M3 tools,
+  live calls succeed, and the traversal-path call returns `is_error=True`.
+- **Output management verified (2026-12-19):** in-process suite 10/10 —
+  rename happy path (payload + file move), missing source, existing target,
+  same-name rename, traversal/nested target names, delete happy path
+  (payload + file gone), missing file, traversal names. Fresh
+  `create_server()` lists all 15 tools.
+- **Crop and preview verified (2026-12-20):** in-process suite 16/16 —
+  crop happy path (default name, 2 s output, box validated against the
+  probed frame), crop + rescale (odd width forced even), out-of-bounds box,
+  negative offset, fractional dimension ("must be a whole number"), missing
+  input, overwrite refusal; preview single frame, multi-frame grid, default
+  columns, timestamp clamping to the last frame, empty/negative timestamps,
+   invalid column count, missing input. Full suite re-run green: all 9 suites,
+   171 tests. Fresh `create_server()` lists all 21 tools.
+- **Audio analysis verified (2026-12-20):** in-process suite 19/19 — DSP
+  checks on synthetic PCM (square/sine envelopes, onset-gap merging, onset
+  cap, 100 BPM click-track tempo, silent / DC / empty buffers); end-to-end
+  `analyze_audio` on lavfi fixtures (8 s beat track: 60.00 BPM estimate,
+  15 onsets, 17 loudness bins; 3 s tone: flat envelope, onsets detected);
+  error paths (no audio stream, traversal path, missing file, empty path);
+  PCM scratch cleanup verified. Full suite re-run green: 10 suites, 190
+  tests; HTTP smoke passing with all 22 tools registered.
+- **Asset registry verified (2026-12-21):** in-process suite 22/22 —
+  registration + version bumps on re-register, self-source and
+  duplicate-source rejection, kind/status filters (bad filter → actionable
+  `is_error`), live `missing` status after external deletion, transitive
+  lineage with unregistered-source stubs, cycle safety, and corrupt-registry
+  tolerance.
+- **Timeline tools verified (2026-12-21):** in-process suite 24/24 —
+  project create + duplicate refusal, clip add (footage and previous-render
+  references, multi-video-stream rejection), build with copy and reencode
+  join methods, empty/unknown clip_ids errors, changed/missing clip re-probe
+  failures, output non-overwrite, project listing with corrupt-document
+  tolerance, delete keeps renders. Full suite re-run green: 12 suites, 236
+  tests; HTTP smoke passing with all 32 tools registered.
+
+### Known issues
+
+- Junction-escape unit check skips itself under the DSH sandbox (`mklink /J`
+  → "Access is denied"); core containment is covered by the traversal and
+  absolute-path checks. Leave this alone

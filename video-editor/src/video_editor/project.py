@@ -1,0 +1,152 @@
+"""Project root resolution and path containment (DECISIONS.md D-005).
+
+All path validation for tool arguments goes through this module:
+
+* relative arguments resolve against the project root;
+* resolved paths must stay inside the project root (``..`` traversal and
+  symlink/junction escapes are rejected because ``resolve()`` follows links);
+* inputs must live inside ``input/footage/`` or ``input/resources/<category>/``;
+* outputs are bare filenames created inside ``output/`` and never overwritten;
+* registry/lineage asset paths (:func:`resolve_chain_input`) may additionally
+  reference previous renders under ``output/`` (D-018).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+# video-editor/ = two levels up from this file (src/video_editor/project.py).
+PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
+
+INPUT_DIR: Path = PROJECT_ROOT / "input"
+FOOTAGE_DIR: Path = INPUT_DIR / "footage"
+RESOURCES_DIR: Path = INPUT_DIR / "resources"
+OUTPUT_DIR: Path = PROJECT_ROOT / "output"
+
+RESOURCE_CATEGORIES: tuple[str, ...] = ("images", "audio", "fonts", "other")
+
+# Directory tree the server guarantees at startup (startup self-check).
+PROJECT_DIRS: tuple[Path, ...] = (
+    FOOTAGE_DIR,
+    RESOURCES_DIR,
+    *(RESOURCES_DIR / category for category in RESOURCE_CATEGORIES),
+    OUTPUT_DIR,
+)
+
+
+class PathSafetyError(Exception):
+    """A requested path violates containment rules (D-005)."""
+
+
+class OutputExistsError(Exception):
+    """The target output file already exists; tools never overwrite (D-003)."""
+
+
+def ensure_project_dirs() -> None:
+    """Create the project directory tree if missing (startup self-check)."""
+    for directory in PROJECT_DIRS:
+        directory.mkdir(parents=True, exist_ok=True)
+
+
+def _resolve_under_root(raw: str) -> Path:
+    """Resolve *raw* (relative to the project root) and require root containment."""
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = PROJECT_ROOT / candidate
+    try:
+        resolved = candidate.resolve()
+    except OSError as exc:  # invalid characters, resolution loop, ...
+        raise PathSafetyError(f"cannot resolve path {raw!r}: {exc}") from exc
+    if not resolved.is_relative_to(PROJECT_ROOT):
+        raise PathSafetyError(f"path escapes the project root: {raw!r}")
+    return resolved
+
+
+def _input_roots() -> tuple[Path, ...]:
+    return (FOOTAGE_DIR, *(RESOURCES_DIR / c for c in RESOURCE_CATEGORIES))
+
+
+def rel_of(path: Path) -> str:
+    """Project-relative POSIX string for a resolved path under the root."""
+    return path.relative_to(PROJECT_ROOT).as_posix()
+
+
+def resolve_input_path(raw: str, *, must_exist: bool = True) -> Path:
+    """Resolve an input media path inside ``input/`` (D-005).
+
+    Relative paths resolve against the project root; the resolved real path
+    must live under ``input/footage/`` or ``input/resources/<category>/``.
+    Absolute paths are accepted only when they resolve inside those roots.
+    """
+    if not raw or not raw.strip():
+        raise PathSafetyError("path must not be empty")
+    resolved = _resolve_under_root(raw.strip())
+    if not any(resolved.is_relative_to(root.resolve()) for root in _input_roots()):
+        raise PathSafetyError(
+            "input paths must live inside input/footage/ or "
+            f"input/resources/{{images,audio,fonts,other}}/: {raw!r}"
+        )
+    if must_exist and not resolved.is_file():
+        raise PathSafetyError(f"not an existing file: {raw!r}")
+    return resolved
+
+
+def resolve_chain_input(raw: str, *, must_exist: bool = True) -> Path:
+    """Resolve an asset path that may also be a previous render (D-018).
+
+    Identical containment rules as :func:`resolve_input_path` (traversal and
+    junction escapes rejected, absolute paths only inside the roots), but
+    files under ``output/`` are accepted as well, so registry entries and
+    lineage sources can reference prior renders. The strict input resolver
+    used by media tools is unchanged.
+    """
+    if not raw or not raw.strip():
+        raise PathSafetyError("path must not be empty")
+    resolved = _resolve_under_root(raw.strip())
+    roots = (*_input_roots(), OUTPUT_DIR)
+    if not any(resolved.is_relative_to(root.resolve()) for root in roots):
+        raise PathSafetyError(
+            "asset paths must live inside input/footage/, "
+            "input/resources/{images,audio,fonts,other}/, or output/: "
+            f"{raw!r}"
+        )
+    if must_exist and not resolved.is_file():
+        raise PathSafetyError(f"not an existing file: {raw!r}")
+    return resolved
+
+
+def resolve_output_name(raw: str) -> Path:
+    """Validate an output file name and return ``output/<name>`` (D-003, D-005).
+
+    The name must be a bare filename: no separators, no traversal, no drive
+    letters, no null bytes. Renders are created inside ``output/`` only.
+    """
+    if raw is None:
+        raise PathSafetyError("output_name must not be empty")
+    name = raw.strip()
+    if not name or name in (".", ".."):
+        raise PathSafetyError("output_name must not be empty")
+    if "\x00" in name:
+        raise PathSafetyError("output_name contains a null byte")
+    if any(sep in name for sep in ("/", "\\")):
+        raise PathSafetyError(f"output_name must be a bare filename, got {raw!r}")
+    if os.path.isabs(name) or (len(name) >= 2 and name[0].isalpha() and name[1] == ":"):
+        raise PathSafetyError(f"output_name must not contain a drive or root, got {raw!r}")
+    path = OUTPUT_DIR / name
+    try:
+        resolved = path.resolve()
+    except OSError as exc:
+        raise PathSafetyError(f"cannot resolve output path {raw!r}: {exc}") from exc
+    if not resolved.is_relative_to(OUTPUT_DIR.resolve()):
+        raise PathSafetyError(f"output path escapes output/: {raw!r}")
+    return path
+
+
+def ensure_output_absent(path: Path) -> None:
+    """Refuse to overwrite an existing output file (D-003)."""
+    if path.exists():
+        raise OutputExistsError(
+            "output file already exists (not overwriting): "
+            f"{path.relative_to(PROJECT_ROOT).as_posix()}"
+        )

@@ -1,0 +1,9 @@
+# Runtime dependency: official MCP Python SDK (v2 API — mcp.server.mcpserver.MCPServer).
+# Installed and verified: mcp 2.3.0 on Python 3.14.3 (venv at repo root).
+#
+# FFmpeg / ffprobe are NOT pip packages. They must be installed separately and
+# reachable on PATH, or pointed at explicitly via the VIDEO_EDITOR_FFMPEG and
+# VIDEO_EDITOR_FFPROBE environment variables (see docs/USAGE.md).
+# Verified build: ffmpeg 2024-10-17-git-e1d1ba4cbc-full_build-www.gyan.dev
+mcp>=2.3.0,<3
+pytest

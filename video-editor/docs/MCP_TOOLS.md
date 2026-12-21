@@ -1,0 +1,693 @@
+# MCP Tools Reference
+
+All 32 tools are **implemented** and registered by `create_server()`
+(`src/video_editor/server.py`) in this order: `list_input_files`,
+`get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
+`concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
+`apply_color`, `set_volume`, `fade`, `scale_video`, `crop_video`,
+`apply_blur`, `apply_sharpen`, `combine_effects` (effects),
+`list_output_files`, `get_output_info`, `delete_output`, `rename_output`
+(M4 output), `add_captions` (captions), `compose_media` (composition), and
+`analyze_audio` (analysis), `register_asset`, `list_assets`, `get_asset_info`,
+`get_asset_history` (asset registry), and `create_timeline_project`,
+`add_timeline_clip`, `build_timeline`, `list_timeline_projects`,
+`get_timeline_project`, `delete_timeline_project` (timeline). The server
+identifies itself as **`video-editor` v0.1.0**.
+
+All tools are read-only with respect to `input/`: renders are written only to
+`output/`, timeline project plans to `projects/`, and registry state to
+`.registry/`.
+Every tool validates paths (see ARCHITECTURE.md § Path safety) and returns an
+MCP tool error (`is_error`) with an actionable message on failure — never a raw
+shell/FFmpeg dump. Signatures, return shapes, and error messages below match the
+implementations in `src/video_editor/tools/`.
+
+---
+
+## Inspection
+
+### `list_input_files` (M3)
+
+Inventory of media files under `input/` (footage and resources), recursively.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `category` | string | *(none)* | `footage` or one resource category (`images`, `audio`, `fonts`, `other`); trimmed and lowercased. Omit to list everything. |
+
+**Returns:** `{category, count, files}` where `category` is the resolved value
+or `"all"`, `count` is the number of files, and `files` is a list (sorted by
+path) of `{path, size_bytes, extension}` — `path` is the project-relative POSIX
+path, `extension` the lowercased suffix (e.g. `".mp4"`). Empty list when none.
+
+**Errors:** unknown `category`.
+
+### `get_media_info` (M3)
+
+Probe one input media file with ffprobe and return a typed summary.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `path` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+
+**Returns:** `{path, size_bytes, format, video, audio, other_streams}` — the
+shared probe summary (see Conventions) plus the project-relative `path` and the
+file's `size_bytes`.
+
+**Errors:** path-safety violations; file not found; ffprobe failure (the message
+carries a tail of ffprobe's stderr); unparsable ffprobe JSON.
+
+### `get_project_status` (M3)
+
+Snapshot of server identity, project readiness, toolchain, input counts, and the
+current output inventory. Read-only; safe to call at any time.
+
+**Returns:**
+
+```jsonc
+{
+  "server": {"name": "video-editor", "version": "0.1.0"},
+  "project_root": "<absolute project root>",
+  "directories": {"input/footage": true, "input/resources": true,
+                  "input/resources/images": true, /* …audio, fonts, other… */
+                  "output": true},
+  "toolchain": {"status": "ok", "ffmpeg": "<version>", "ffprobe": "<version>"},
+  "inputs": {"footage": 0, "images": 0, "audio": 0, "fonts": 0, "other": 0, "total": 0},
+  "outputs": [{"path": "output/…", "size_bytes": 0, "modified_at": "…"}],
+  "generated_at": "<UTC ISO-8601, second precision>"
+}
+```
+
+`directories` covers the six guaranteed project dirs plus `output/`. When the
+FFmpeg toolchain cannot be located, `toolchain` is
+`{"status": "unavailable", "detail": "…"}` instead. Degrades gracefully — it
+reports what is missing rather than failing.
+
+---
+
+## Editing
+
+### `trim_video` (M4)
+
+Cut `[start, end)` out of an input clip and render it into `output/`. The
+segment is re-encoded frame accurately (libx264/aac; see DECISIONS.md D-013).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `start` | number | Seconds, `>= 0`, finite. |
+| `end` | number | Seconds, `> start`, finite, not beyond the input's probed duration. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_trimmed.mp4` (D-015). |
+
+Behavior: always re-encodes for a frame-accurate cut; refuses to overwrite an
+existing output.
+
+**Returns:** `{input, output, output_size_bytes, start, end,
+requested_duration_seconds, output_duration_seconds?}` —
+`output_duration_seconds` is present only when the rendered file probes cleanly.
+
+**Errors:** input missing/not media; `start`/`end` invalid or out of range;
+output name invalid or already exists; FFmpeg failure (with stderr tail).
+
+### `concatenate_videos` (M4)
+
+Join two or more input clips, in order, into one video rendered into `output/`.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `inputs` | string[] | At least 2 paths, order = join order; each must resolve under `input/` and have exactly one video stream. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<first stem>_concat.mp4` (D-015). |
+
+Behavior: probes every input first. When all inputs are compatible — same video
+codec, resolution, frame rate, and pixel format, and the same audio codec,
+channels, and sample rate — the join is a stream copy; otherwise the inputs are
+re-encoded and normalized to the first input's geometry (D-013). Inputs without
+audio are padded with exact-length silent audio (D-016). Refuses to overwrite.
+
+**Returns:** `{input, output, output_size_bytes, output_duration_seconds?,
+method, inputs, count}` where `method` is `"copy"` or `"re-encode"`, `inputs`
+lists the resolved input paths in join order, and `input` is the first input.
+
+**Errors:** fewer than 2 inputs; any input missing/not media; an input without
+exactly one video stream; output name invalid or already exists; FFmpeg failure.
+
+---
+
+## Effects
+
+### `extract_thumbnail`
+
+Grab a single frame from an input media file and save it as a PNG in `output/`.
+No video re-encode — the frame is extracted directly.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `time_seconds` | number | Optional; seconds of the frame to grab (default `1.0`; `null` uses the default). `>= 0`, finite; clamped to the input's duration. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_thumb.png` (D-015). |
+
+Behavior: extracts the frame at `time_seconds` as a PNG; refuses to overwrite an
+existing output.
+
+**Returns:** `{input, output, output_size_bytes, time_seconds}` — `time_seconds`
+is the frame time used (after clamping).
+
+**Errors:** input missing/not media; `time_seconds` invalid or negative; output
+name invalid or already exists; FFmpeg failure (with stderr tail).
+
+### `preview_frames`
+
+Build a contact-sheet PNG of the input video: one tile per timestamp, laid out
+in a grid. No video re-encode.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `timestamps` | number[] | Non-empty list of seconds; finite, `>= 0`; each clamped to the input's last frame. |
+| `tile_width` | number | Optional; tile width in px (default `480`; `>= 2`). |
+| `columns` | number | Optional; tiles per row (default `min(len(timestamps), 4)`; `>= 1`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_preview.png` (D-015). |
+
+Behavior: grabs one frame per timestamp, scales it to `tile_width` (aspect
+preserved, height forced even), and tiles them into a single PNG with FFmpeg's
+`tile` filter; refuses to overwrite.
+
+**Returns:** `{input, output, output_size_bytes, timestamps,
+clamped_to_duration, tile_width, tile_height, columns, rows}` — the frame times
+used, clamping information against the input's duration, and the contact-sheet
+grid geometry.
+
+**Errors:** input missing/not media; no video stream; invalid `timestamps`
+(empty, non-finite, or negative); invalid `tile_width`/`columns`; output name
+invalid or already exists; FFmpeg failure.
+
+### `apply_color`
+
+Adjust brightness, contrast, and saturation with FFmpeg's `eq` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `brightness` | number | `[-1, 1]`, default `0`. |
+| `contrast` | number | `[0, 2]`, default `1`. |
+| `saturation` | number | `[0, 3]`, default `1`; `0` produces grayscale. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_color.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); the audio stream is
+preserved; refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** input missing/not media; out-of-range `brightness`/`contrast`/
+`saturation`; output name invalid or already exists; FFmpeg failure.
+
+### `set_volume`
+
+Scale the audio volume of an input clip. The video stream is copied untouched.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `volume` | number | Multiplier `>= 0`: `1.0` keeps the original, `0.5` halves it, `0` mutes, `2.0` doubles. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_volume.mp4` (D-015). |
+
+Behavior: only the audio track is re-encoded (AAC 192k); the video stream is
+stream-copied; the input must have an audio stream; refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** input missing/not media; `volume` invalid or negative; input has no
+audio stream; output name invalid or already exists; FFmpeg failure.
+
+### `fade`
+
+Fade the video (and the audio, when present) in from black and/or out to black.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `fade_in` | number | Seconds of fade-in starting at `0`; `>= 0`, default `0`. |
+| `fade_out` | number | Seconds of fade-out ending at the input's duration; `>= 0`, default `0`. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_fade.mp4` (D-015). |
+
+Behavior: at least one of `fade_in`/`fade_out` must be `> 0`, and neither may
+exceed the input's probed duration. Video is faded with `fade`, audio with
+`afade` when present; re-encoded (libx264 CRF 18 + AAC 192k); refuses to
+overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** both durations zero; either exceeds the input's duration; duration
+could not be probed; output name invalid or already exists; FFmpeg failure.
+
+### `scale_video`
+
+Resize a video to a new width and/or height.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `width` | number | Optional; target width in px, integer `>= 2`. |
+| `height` | number | Optional; target height in px, integer `>= 2`. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_scaled.mp4` (D-015). |
+
+Behavior: at least one of `width`/`height` must be given; the missing dimension
+is derived to preserve the source aspect ratio and forced to even (yuv420p).
+Re-encoded (libx264 CRF 18 + AAC 192k); audio preserved; refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** neither dimension given; invalid dimension; output name invalid or
+already exists; FFmpeg failure.
+
+### `crop_video`
+
+Crop a rectangular region out of a video, optionally rescaling the crop.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `x` | number | Top-left x of the crop box, integer `>= 0`. |
+| `y` | number | Top-left y of the crop box, integer `>= 0`. |
+| `width` | number | Crop width, integer `>= 2`. |
+| `height` | number | Crop height, integer `>= 2`; the box must fit within the source frame (validated against the probed size). |
+| `scale_width` | number | Optional; rescale width after cropping, integer `>= 2`. |
+| `scale_height` | number | Optional; rescale height after cropping; the missing dimension preserves the cropped aspect ratio (forced to even). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_cropped.mp4` (D-015). |
+
+Behavior: `crop` filter (plus an optional `scale`); re-encoded (libx264 CRF 18
++ AAC 192k); audio preserved; refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `crop` —
+`{x, y, width, height}`, the crop box applied.
+
+**Errors:** crop box does not fit in the source frame; no video stream; invalid
+dimensions; output name invalid or already exists; FFmpeg failure.
+
+### `apply_blur`
+
+Apply a Gaussian blur to the whole frame (`gblur`).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `sigma` | number | Optional; blur strength in px, `> 0` and `<= 100` (default `5.0`; `null` uses the default). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_blurred.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `sigma` — the blur
+strength applied.
+
+**Errors:** invalid `sigma`; output name invalid or already exists; FFmpeg
+failure.
+
+### `apply_sharpen`
+
+Sharpen the luma channel with an unsharp mask (`unsharp`, fixed 5x5 kernel —
+colors are not sharpened).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `amount` | number | Optional; sharpen strength, `> 0` and `<= 5` (default `1.0`; `null` uses the default). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_sharpened.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `amount` — the
+sharpen strength applied.
+
+**Errors:** invalid `amount`; output name invalid or already exists; FFmpeg
+failure.
+
+### `combine_effects`
+
+Apply several effects to one input in a single render.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_combined.mp4` (D-015). |
+
+Behavior: effects are applied in the given order and joined into one FFmpeg
+filter graph; the result is re-encoded once (libx264 CRF 18 + AAC 192k) with
+audio preserved. When no video filter is produced (e.g. `volume` only), the
+video stream is stream-copied. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `effects_applied` —
+the list of applied effect types, in order.
+
+**Errors:** empty list; entries that are not objects or have a missing/unknown
+`type`; `volume` on an input without audio; fade durations outside the input's
+duration; output name invalid or already exists; FFmpeg failure.
+
+---
+
+## Output
+
+### `list_output_files` (M4)
+
+Inventory of files under `output/`, recursively.
+
+**Returns:** `{count, files}` where `files` is the shared output inventory (see
+Conventions) sorted by path. Empty list when none.
+
+### `get_output_info` (M4)
+
+Probe a single rendered file inside `output/`.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Bare filename that exists in `output/`. |
+
+**Returns:** `{name, path, size_bytes, format, video, audio, other_streams}` —
+the shared probe summary (same shape as `get_media_info`) plus `name`, the
+project-relative `path`, and `size_bytes`.
+
+**Errors:** file not found; name invalid (traversal/separator/drive).
+
+### `delete_output` (M4)
+
+Permanently delete a single file inside `output/`. The deletion cannot be
+undone; use `list_output_files` to find candidates.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Bare filename that exists in `output/`; traversal and absolute paths rejected. |
+
+**Returns:** `{name, path, deleted_bytes}` — `path` is the project-relative path
+of the deleted file.
+
+**Errors:** name invalid; file not found; OS deletion failure.
+
+### `rename_output` (M4)
+
+Rename a file inside `output/` (same directory, new bare filename). Outputs are
+never overwritten, so the target must not already exist.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Source bare filename that exists in `output/`. |
+| `new_name` | string | Target bare filename inside `output/`; must not already exist. |
+
+**Returns:** `{old_name, new_name, path, size_bytes}` — `path` is the
+project-relative path after the rename.
+
+**Errors:** source missing; either name invalid; `new_name` identical to the
+current name; target already exists; OS rename failure.
+
+---
+
+## Captions
+
+### `add_captions`
+
+Burn captions/subtitles into an input video with FFmpeg `drawtext`.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `captions` | object[] | List of caption objects: required `text` (non-empty string), `start`, `end` (seconds; `end` is clamped to the input's duration, `start` must be before it). Optional per caption: `font` (installed font name like `arial`, `georgia bold`, `impact`, or a font file path), `size` (font height in px, 1–1000, default `64`), `color` (`#RRGGBB(AA)`, `0xRRGGBB(AA)`, or a named color; default white), `outline_width` (0–20, default `3`), `outline_color` (default black), `box_color` (optional background box behind the text), `align` (`top`/`center`/`bottom`, default `bottom`). Text is horizontally centered. The `effects` key is reserved for a future release and is rejected today. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_captions.mp4` (D-015). |
+
+Behavior: captions are burned in as `drawtext` overlays; re-encoded (libx264
+CRF 18 + AAC 192k); audio preserved; refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `caption_count`;
+`end_clamped_to_duration` is added (`true`) when any caption `end` was clamped
+to the input's duration.
+
+**Errors:** duration could not be probed; invalid caption shapes or timing (see
+above); output name invalid or already exists; FFmpeg failure.
+
+---
+
+## Composition
+
+### `compose_media`
+
+Layer background music, sound effects, and image overlays onto an input video in
+a single FFmpeg render (one re-encode).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `music` | object | Optional; `{file, mode?, volume?, start?}` — one background track. `mode`: `mix` (default) layers it over the video's existing audio; `replace` swaps the audio track for it. The track is looped to cover the full duration. `volume` 0–2 (default `0.5` in mix mode, `1.0` in replace mode). `start` optionally offsets where it enters. |
+| `sound_effects` | object[] | Optional; `{file, start, volume?}` clips played additively on top of the audio at `start` (seconds; must be inside the input's duration). |
+| `images` | object[] | Optional; `{file, start, end?, mode?, position?, width_pct?}` stills shown over the footage. `mode`: `full` covers the whole frame (cover-cropped); `embed` (default) shows a picture-in-picture box. `position`: `top-left`/`top-right`/`bottom-left`/`bottom-right`/`center` (default `top-right`). `width_pct`: box width as a percent of the frame width (5–100, default `30`, embed mode only). `end` is optional and clamps to the input's duration. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_composed.mp4` (D-015). |
+
+Behavior: at least one of `music`/`sound_effects`/`images` is required. All
+resource files must live under `input/footage/` or
+`input/resources/<category>/`. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `music_mode` (when
+music is used), `sound_effect_count`, and `image_count`.
+
+**Errors:** none of the three layers specified; duration could not be probed; no
+video stream; invalid resource paths or layer specs; output name invalid or
+already exists; FFmpeg failure.
+
+---
+
+## Analysis
+
+### `analyze_audio`
+
+Analyze the audio track of any input media file: duration, an estimated tempo in
+BPM (with confidence, beat period, and first-beat offset), detected onsets
+(time and relative strength), and a loudness profile in half-second bins.
+Read-only — nothing is written to `output/`.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `path` | string | Must live under `input/footage/` or `input/resources/<category>/`; files without an audio track are rejected. |
+
+Behavior: the first audio stream is decoded to mono 16-bit PCM at the analysis
+rate and analyzed in-process (`src/video_editor/media/audio_analysis.py`); the
+transient PCM file is deleted afterwards.
+
+**Returns:** `{input, duration_seconds, tempo, onset_count, onsets_truncated,
+onsets, loudness}` — `tempo` is the tempo estimate or `null` when no stable
+tempo is detected; `onsets` is the capped list of `{time, strength}` entries and
+`onsets_truncated` flags when more onsets were detected than reported.
+
+**Errors:** path-safety violations; file not found; no audio stream; FFmpeg
+failure during decode.
+
+---
+
+## Asset Registry
+
+Persistent provenance registry (D-018) stored as a single JSON document at
+`.registry/assets.json` (atomic writes, process lock, corrupt-file tolerance —
+see `src/video_editor/asset_registry.py`). The registry is **advisory**: no
+media tool depends on it. Path arguments are project-relative POSIX strings
+resolved through `project.resolve_chain_input`, which accepts footage,
+resources, and previous renders under `output/` with the same containment rules
+as input resolution (traversal and junction escapes rejected).
+
+### `register_asset`
+
+Record a footage, resource, or output file in the registry, optionally linking
+it to the assets it was derived from (lineage sources).
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `path` | string | *(required)* | Must exist and resolve inside `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `sources` | list[string] | *(none)* | Assets this file was derived from. Each must exist and resolve inside the same asset roots; an asset cannot list itself as a source; duplicates are deduplicated. |
+| `notes` | string | `""` | Free-form notes stored with the entry. |
+
+**Returns:** the entry `{path, kind, version, status, sources, tool, notes,
+renamed_from, registered_at, updated_at}` — `kind` is `input` or `output`;
+`version` starts at 1 and bumps when a path is re-registered; `status` starts
+as `ok`; `tool` records which tool produced the file when registered through a
+render; `renamed_from` holds the previous path when a file was renamed.
+
+**Errors:** path-safety violations; path or a source does not exist; asset
+lists itself as a source; registry write failure.
+
+### `list_assets`
+
+List registry entries sorted by path.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | string | *(none)* | `input` or `output`. |
+| `status` | string | *(none)* | One of `ok`, `missing`, `renamed`, `deleted` (live status). |
+
+**Returns:** `{count, assets}` where `assets` holds the entries described above.
+
+**Errors:** invalid `kind` or `status`.
+
+### `get_asset_info`
+
+Return the registry entry for one asset path, including its live status (an
+`ok` entry whose file was removed externally reports `missing`).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `path` | string | Project-relative path; need not exist — the live status reflects that. |
+
+**Returns:** the entry dict described above.
+
+**Errors:** path is not registered; path does not resolve inside the project
+asset roots.
+
+### `get_asset_history`
+
+Walk the lineage chain of a registered asset: the entry itself followed by its
+registered sources, transitively (breadth-first, cycle-safe). Sources that are
+not registered appear as stubs with `registered: false`.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `path` | string | Project-relative path of a registered asset. |
+
+**Returns:** `{path, chain}` where `chain` is a list of
+`{path, registered, status, ...}` entries.
+
+**Errors:** path is not registered.
+
+---
+
+## Timeline
+
+Timeline projects (M5.1, D-021) are persistent clip sequences stored as JSON
+under `projects/<name>.json`. Clips store a path reference plus a probe
+snapshot; media files are never moved or copied. Builds render selected clips
+into `output/` and record a build entry in the project; renders are never
+overwritten (D-003). Timeline errors surface as tool errors (D-004).
+
+### `create_timeline_project`
+
+Start an empty timeline project under `projects/`.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Project name; the plan is stored at `projects/<name>.json`. Fails if the project already exists. |
+
+**Returns:** `{project, created_at, project_file}` — `project_file` is the
+project-relative POSIX path of the plan.
+
+**Errors:** project already exists; invalid name.
+
+### `add_timeline_clip`
+
+Append a clip to a timeline project. The path may be footage, a resource, or a
+previous render under `output/` (D-020) and must contain exactly one video
+stream. The file is referenced, not copied; the same file may be added twice.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `path` | string | *(required)* | Clip media path (footage, resource, or output render). |
+| `label` | string | *(none)* | Optional human-readable label. |
+
+**Returns:** `{project, clip, clip_count}` — `clip` is the stored clip record
+with an id, the path, and a probe snapshot.
+
+**Errors:** project not found; path-safety violations; file not found; not
+exactly one video stream.
+
+### `build_timeline`
+
+Render the clips listed in `clip_ids`, in the given order, into `output/` and
+record a build entry in the project. Uses the same join strategy as
+`concatenate_videos` (D-013): stream copy when every clip is
+codec/resolution/fps compatible, otherwise a normalizing re-encode with silent
+audio added to clips that have none. Each clip is re-probed at build time (the
+stored snapshot is a hint, the file on disk is the truth), so a clip whose file
+changed or disappeared fails with a clear message.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `clip_ids` | list[string] | *(required)* | Clip ids to render, in order; must be non-empty and all belong to the project. |
+| `output_name` | string | *(none)* | Bare filename under `output/`; defaults to `<project>_timeline.mp4`. Never overwritten. |
+
+**Returns:** the shared render result (see Conventions) plus `project`,
+`method` (`"copy"` or `"reencode"`), `clip_ids`, `clips` (per-clip summaries),
+and `build_id`. If the render succeeds but recording the build entry fails,
+`build_warning` is set instead (advisory principle, D-019).
+
+**Errors:** project not found; empty `clip_ids`; unknown clip id; clip file
+missing or with multiple video streams; output name invalid or already exists;
+FFmpeg failure.
+
+### `list_timeline_projects`
+
+List every timeline project under `projects/` with clip/build counts. Corrupt
+project documents are reported per-entry instead of breaking the listing.
+
+**Returns:** `{projects, count}`.
+
+### `get_timeline_project`
+
+Return the full JSON document of a project: clips (with probe snapshots) and
+build history.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Project name. |
+
+**Returns:** the project document.
+
+**Errors:** project not found.
+
+### `delete_timeline_project`
+
+Delete the JSON plan of a project. Renders already produced live in `output/`
+and are kept (D-021); only the project document is removed.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Project name. |
+
+**Returns:** `{project, deleted, clips_removed, builds_removed, note}` — `note`
+reads `"renders in output/ are kept"`.
+
+**Errors:** project not found.
+
+---
+
+## Conventions
+
+- All paths in parameters are **relative to the project root** unless they are
+  absolute paths inside the root; anything else is rejected (D-005). Input paths
+  must live under `input/footage/` or `input/resources/<category>/` (the asset
+  registry and timeline tools additionally accept previous renders under
+  `output/` as chain inputs); output names must be bare filenames inside
+  `output/` (no separators, traversal, or drive letters), and renders are never
+  overwritten (D-003).
+- Durations are seconds (float). Default output names are deterministic —
+  `<stem>_trimmed.mp4`, `<first stem>_concat.mp4`, `<stem>_thumb.png`,
+  `<stem>_preview.png`, `<stem>_color.mp4`, `<stem>_volume.mp4`,
+  `<stem>_fade.mp4`, `<stem>_scaled.mp4`, `<stem>_cropped.mp4`,
+  `<stem>_blurred.mp4`, `<stem>_sharpened.mp4`, `<stem>_combined.mp4`,
+  `<stem>_captions.mp4`, `<stem>_composed.mp4`, `<project>_timeline.mp4` —
+  with no timestamps (D-015).
+- Tool errors carry a short human-readable message; the server log carries the
+  FFmpeg stderr tail for diagnosis.
+- **Shared probe summary (D-014).** `get_media_info` and `get_output_info`
+  return the same typed summary built by `src/video_editor/media/probe.py`:
+  - `format`: `{container, duration_seconds, size_bytes, bit_rate_bps}`
+  - `video`: ordered list of `{index, codec, width, height, fps, pix_fmt}`
+  - `audio`: ordered list of `{index, codec, channels, sample_rate_hz}`
+  - `other_streams`: count of non A/V streams
+
+  Numeric fields are `null` when ffprobe does not report them.
+- **Shared output inventory (D-017).** `get_project_status` and
+  `list_output_files` share `src/video_editor/tools/common.py::output_inventory`:
+  files under `output/` as `{path, size_bytes, modified_at}` sorted by path,
+  skipping VCS `.gitkeep` placeholders so the inventory reflects real renders.
+- **Shared render result.** Every rendering tool returns the shape built by
+  `src/video_editor/tools/common.py::_render_result`:
+  `{input, output, output_size_bytes, output_duration_seconds?}` —
+  `output_duration_seconds` is present only when the rendered file probes
+  cleanly. Tool-specific keys are added on top of it.
+- **Timeouts.** ffprobe calls use the 60 s default (`run_ffprobe`); every tool
+  render goes through `_run_ffmpeg_or_raise` with `EDIT_TIMEOUT = 600 s`.

@@ -1,0 +1,229 @@
+"""Timeline tools (M5.1): persistent clip sequences (DECISIONS.md D-021).
+
+Six tools manage timeline projects and build them into renders:
+
+* ``create_timeline_project`` — start a named project under ``projects/``.
+* ``add_timeline_clip`` — append a clip (footage, resource, or earlier
+  render, D-020) with a probe snapshot.
+* ``build_timeline`` — render the selected clips, in order, into ``output/``
+  using the shared ``run_concat`` join strategy (D-013) and record a build.
+* ``list_timeline_projects`` / ``get_timeline_project`` /
+  ``delete_timeline_project`` — project management.
+
+Project JSON documents live under ``projects/``; renders go to ``output/``
+only and are never overwritten (D-003). Anticipated failures surface as
+``ToolError`` (D-004); the core module's ``TimelineError`` is wrapped here so
+the tool contract stays uniform.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from .. import project, timeline
+from .common import (
+    _probe_summary,
+    _rel,
+    _render_result,
+    _resolve_output,
+    run_concat,
+)
+
+
+def _resolve_clip_path(clip: dict[str, Any]) -> Path:
+    """Resolve a stored clip path at build time; wrap path-safety errors.
+
+    Clips store project-relative paths (D-020); rebuilding re-resolves them
+    so a deleted or relocated media file fails with a clear per-clip message
+    instead of an opaque FFmpeg error.
+    """
+    try:
+        return project.resolve_chain_input(clip["path"])
+    except project.PathSafetyError as exc:
+        raise ToolError(f"clip {clip['id']} ({clip['path']}): {exc}") from exc
+
+
+def register(server: MCPServer) -> None:
+    """Register the timeline tools on *server* (called from create_server)."""
+
+    @server.tool(
+        name="create_timeline_project",
+        title="Create timeline project",
+        description=(
+            "Create an empty timeline project named <name> under projects/"
+            " (a JSON plan, not a copy of your media). Fails if the project "
+            "already exists — existing projects are never overwritten. "
+            "Add clips with add_timeline_clip, then render with "
+            "build_timeline."
+        ),
+    )
+    def create_timeline_project(name: str) -> dict[str, Any]:
+        try:
+            data = timeline.create_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {
+            "project": data["name"],
+            "created_at": data["created_at"],
+            "project_file": f"projects/{name}.json",
+        }
+
+    @server.tool(
+        name="add_timeline_clip",
+        title="Add timeline clip",
+        description=(
+            "Append a clip to timeline project <name>. <path> may be footage, "
+            "a resource, or an earlier render under output/ (chained edits, "
+            "D-020); it must contain exactly one video stream. The clip is "
+            "stored as a reference plus a probe snapshot — the media file is "
+            "not moved or copied. Adding the same file twice is allowed (a "
+            "clip list is a sequence)."
+        ),
+    )
+    def add_timeline_clip(name: str, path: str, label: str | None = None) -> dict[str, Any]:
+        try:
+            clip = timeline.add_clip(name, path, label=label)
+            data = timeline.load_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "clip": clip, "clip_count": len(data["clips"])}
+
+    @server.tool(
+        name="build_timeline",
+        title="Build timeline",
+        description=(
+            "Render timeline project <name> from the clips listed in "
+            "<clip_ids>, in the given order, into output/ and record a build "
+            "entry in the project. Uses the same join strategy as "
+            "concatenate_videos (D-013): stream copy when every clip is "
+            "codec/resolution/fps compatible, otherwise a normalizing "
+            "re-encode with silent audio added to clips that have none. "
+            "Each clip is re-probed at build time, so a clip whose file "
+            "changed or disappeared fails with a clear message. The output "
+            "file is never overwritten; <output_name> defaults to "
+            "'<project>_timeline.mp4'."
+        ),
+    )
+    def build_timeline(
+        name: str, clip_ids: list[str], output_name: str | None = None
+    ) -> dict[str, Any]:
+        try:
+            data = timeline.load_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        if not clip_ids:
+            raise ToolError(
+                "clip_ids must not be empty; add clips with add_timeline_clip first"
+            )
+
+        clips: list[dict[str, Any]] = []
+        for clip_id in clip_ids:
+            clip = timeline.find_clip(data, clip_id)
+            if clip is None:
+                raise ToolError(f"clip {clip_id!r} is not in timeline project {name!r}")
+            clips.append(clip)
+
+        # Re-probe every clip at build time (D-021): the stored snapshot is a
+        # hint, the file on disk is the truth.
+        paths: list[Path] = []
+        summaries: list[dict[str, Any]] = []
+        for clip in clips:
+            path = _resolve_clip_path(clip)
+            summary = _probe_summary(path)
+            if len(summary["video"]) != 1:
+                raise ToolError(
+                    f"clip {clip['id']} ({_rel(path)}) must have exactly one "
+                    f"video stream, found {len(summary['video'])}"
+                )
+            paths.append(path)
+            summaries.append(summary)
+
+        out_path = _resolve_output(output_name, default=f"{name}_timeline.mp4")
+        method = run_concat(paths, summaries, out_path)
+
+        # _render_result registers the render lineage (advisory, D-019) and
+        # best-effort probes the output duration; "input" is the first clip.
+        result = _render_result(paths[0], out_path, sources=paths, tool="build_timeline")
+        result["project"] = name
+        result["method"] = method
+        result["clip_ids"] = list(clip_ids)
+        result["clips"] = [
+            {
+                "id": clip["id"],
+                "path": clip["path"],
+                "codec": clip.get("video_codec"),
+                "resolution": f"{clip.get('width')}x{clip.get('height')}",
+                "fps": clip.get("fps"),
+                "has_audio": clip.get("audio_codec") is not None,
+            }
+            for clip in clips
+        ]
+
+        # The render already succeeded; a project-record problem must not
+        # fail the tool (advisory principle, D-019) — report it as a warning.
+        try:
+            build = timeline.record_build(
+                name,
+                clip_ids,
+                out_path,
+                method,
+                duration_seconds=result.get("output_duration_seconds"),
+                size_bytes=result["output_size_bytes"],
+            )
+            result["build_id"] = build["id"]
+        except timeline.TimelineError as exc:
+            result["build_warning"] = str(exc)
+        return result
+
+    @server.tool(
+        name="list_timeline_projects",
+        title="List timeline projects",
+        description=(
+            "List every timeline project under projects/ with clip/build "
+            "counts. Corrupt project documents are reported per-entry "
+            "instead of breaking the listing."
+        ),
+    )
+    def list_timeline_projects() -> dict[str, Any]:
+        projects = timeline.list_projects()
+        return {"projects": projects, "count": len(projects)}
+
+    @server.tool(
+        name="get_timeline_project",
+        title="Get timeline project",
+        description=(
+            "Return the full JSON document of timeline project <name>: "
+            "clips (with probe snapshots) and build history."
+        ),
+    )
+    def get_timeline_project(name: str) -> dict[str, Any]:
+        try:
+            return timeline.load_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="delete_timeline_project",
+        title="Delete timeline project",
+        description=(
+            "Delete the JSON plan of timeline project <name>. Renders already "
+            "produced live in output/ and are kept (D-021); only the project "
+            "document is removed."
+        ),
+    )
+    def delete_timeline_project(name: str) -> dict[str, Any]:
+        try:
+            data = timeline.delete_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {
+            "project": data["name"],
+            "deleted": True,
+            "clips_removed": len(data["clips"]),
+            "builds_removed": len(data["builds"]),
+            "note": "renders in output/ are kept",
+        }
