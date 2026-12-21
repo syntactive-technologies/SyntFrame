@@ -4,44 +4,29 @@ Part 1 exercises :mod:`video_editor.media.audio_analysis` directly on
 synthetic signals (click tracks, sines, squares, silence) — no FFmpeg needed.
 Part 2 generates two fixtures under input/ (an 8 s click-track clip at 120 BPM
 and a 3 s tone in resources/audio/) plus a video-only clip, then drives
-analyze_audio through ``create_server()`` + ``MCPServer.call_tool``. Every
-fixture and every scratch PCM file produced by the run is removed on exit.
+analyze_audio through ``create_server()`` + ``MCPServer.call_tool``. Fixtures
+are generated once per session inside the isolated project tree that
+``conftest.py`` provides, and scratch-file cleanup is verified explicitly.
 
-Run: venv\\Scripts\\python.exe tests\\test_analysis.py
+Run: pytest tests/test_analysis.py
 """
 
 from __future__ import annotations
 
 import array
-import asyncio
-import json
 import math
-import sys
 import tempfile
 from pathlib import Path
-from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-
-from mcp.server.mcpserver.exceptions import ToolError
+import pytest
 
 from video_editor import project
 from video_editor.media import audio_analysis as aa
-from video_editor.media import ffmpeg as runner
-from video_editor.server import create_server
-
-RESULTS: list[tuple[str, str, str]] = []
 
 RATE = aa.ANALYSIS_SAMPLE_RATE  # 22050
 FIXTURE_BEAT = "___fx_beat.mp4"  # 8 s video + 120 BPM click track
-FIXTURE_TONE = project.RESOURCES_DIR / "audio" / "___fx_tone.wav"  # 440 Hz sine
+FIXTURE_TONE = "___fx_tone.wav"  # 440 Hz sine
 FIXTURE_NOAUDIO = "___fx_silent.mp4"  # video only, no audio stream
-FIXTURE_PATHS = {
-    "beat": project.FOOTAGE_DIR / FIXTURE_BEAT,
-    "tone": FIXTURE_TONE,
-    "noaudio": project.FOOTAGE_DIR / FIXTURE_NOAUDIO,
-}
 BEAT_POSIX = f"input/footage/{FIXTURE_BEAT}"
 TONE_POSIX = "input/resources/audio/___fx_tone.wav"
 NOAUDIO_POSIX = f"input/footage/{FIXTURE_NOAUDIO}"
@@ -58,17 +43,11 @@ PAYLOAD_KEYS = {
 TEMPO_KEYS = {"bpm", "confidence", "beat_period_seconds", "first_beat_seconds"}
 
 
-def record(name: str, ok: bool, detail: str = "") -> None:
-    status = "PASS" if ok else "FAIL"
-    RESULTS.append((name, status, detail))
-    print(f"[{status}] {name}" + (f" — {detail}" if detail else ""))
-
-
-def create_fixtures() -> None:
-    """Generate the three fixture clips."""
-    project.ensure_project_dirs()
+@pytest.fixture(scope="session")
+def clips(media) -> dict[str, Path]:
+    """Generate the three fixture clips inside the isolated project tree."""
     # 120 BPM click track: a 10 ms 440 Hz burst every 0.5 s, over video.
-    runner.run_ffmpeg(
+    beat = media.generate(
         [
             "-f", "lavfi", "-i", "testsrc=duration=8:size=320x240:rate=25",
             "-f", "lavfi", "-i",
@@ -76,50 +55,31 @@ def create_fixtures() -> None:
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "128k",
             "-shortest",
-            str(FIXTURE_PATHS["beat"]),
         ],
+        dest="footage",
+        name=FIXTURE_BEAT,
         timeout=120,
     )
     # Continuous 440 Hz tone (wav, pcm_s16le) as an audio resource.
-    runner.run_ffmpeg(
+    tone = media.generate(
         [
             "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=44100",
-            str(FIXTURE_PATHS["tone"]),
         ],
+        dest="audio",
+        name=FIXTURE_TONE,
         timeout=120,
     )
     # Video without any audio stream.
-    runner.run_ffmpeg(
+    noaudio = media.generate(
         [
             "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25",
             "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            str(FIXTURE_PATHS["noaudio"]),
         ],
+        dest="footage",
+        name=FIXTURE_NOAUDIO,
         timeout=120,
     )
-
-
-def call(server, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Call *name* in-process and return its JSON payload."""
-    result = asyncio.run(server.call_tool(name, args))
-    if result.is_error:
-        raise AssertionError(f"{name} reported an error: {result.content}")
-    return json.loads(result.content[0].text)
-
-
-def call_expect_error(server, name: str, args: dict[str, Any]) -> str:
-    """Call *name* in-process, expecting an anticipated failure; return text."""
-    try:
-        result = asyncio.run(server.call_tool(name, args))
-    except ToolError as exc:
-        return str(exc)
-    if getattr(result, "is_error", False):
-        return "\n".join(
-            item.text
-            for item in result.content
-            if getattr(item, "type", "") == "text"
-        )
-    raise AssertionError(f"{name} unexpectedly succeeded: {result}")
+    return {"beat": beat, "tone": tone, "noaudio": noaudio}
 
 
 def _first(text: str) -> str:
@@ -185,7 +145,7 @@ def test_envelope_square() -> None:
     # 1 s of 100 Hz square wave: envelope should sit at full scale.
     levels, _times = aa.rms_envelope(_square(RATE, 100.0), RATE)
     ok = bool(levels) and all(0.99 <= lvl <= 1.0 for lvl in levels)
-    record("dsp_envelope_square", ok, f"first={levels[0]:.4f}" if levels else "empty")
+    assert ok, (f"first={levels[0]:.4f}" if levels else "empty")
 
 
 def test_envelope_sine() -> None:
@@ -195,11 +155,7 @@ def test_envelope_sine() -> None:
     diffs = aa.envelope_diffs(levels)
     ok &= len(diffs) == len(levels) - 1 and all(d >= 0.0 for d in diffs)
     ok &= bool(times) and abs(times[0] - (aa.WINDOW / 2) / RATE) < 1e-9
-    record(
-        "dsp_envelope_sine",
-        ok,
-        f"first={levels[0]:.4f} diffs={len(diffs)} t0={times[0]:.4f}",
-    )
+    assert ok, f"first={levels[0]:.4f} diffs={len(diffs)} t0={times[0]:.4f}"
 
 
 def test_pick_onsets_gap() -> None:
@@ -220,7 +176,7 @@ def test_pick_onsets_gap() -> None:
         and abs(onsets[1][0] - round(28 * hops, 3)) < 1e-9
         and abs(onsets[0][1] - 1.0) < 1e-9
     )
-    record("dsp_pick_onsets_gap", ok, f"onsets={onsets}")
+    assert ok, f"onsets={onsets}"
 
 
 def test_onset_cap_truncates() -> None:
@@ -234,11 +190,7 @@ def test_onset_cap_truncates() -> None:
         and result["onset_count"] >= 6  # measured: 9 clicks detected
         and onsets[0]["time"] < onsets[-1]["time"]
     )
-    record(
-        "dsp_onset_cap",
-        ok,
-        f"count={result['onset_count']} shown={len(onsets)}",
-    )
+    assert ok, f"count={result['onset_count']} shown={len(onsets)}"
 
 
 def test_tempo_clicks() -> None:
@@ -274,7 +226,7 @@ def test_tempo_clicks() -> None:
         if tempo
         else f"tempo=None onsets={count}"
     )
-    record("dsp_tempo_clicks", ok, detail)
+    assert ok, detail
 
 
 def test_silent_pcm() -> None:
@@ -290,7 +242,7 @@ def test_silent_pcm() -> None:
         and loud["peak_level"] == 0.0
         and all(entry["level"] == 0.0 for entry in loud["profile"])
     )
-    record("dsp_silent_pcm", ok, f"bins={len(loud['profile'])}")
+    assert ok, f"bins={len(loud['profile'])}"
 
 
 def test_flat_dc_pcm() -> None:
@@ -304,7 +256,7 @@ def test_flat_dc_pcm() -> None:
         and loud["mean_level"] == 1.0
         and loud["peak_level"] == 1.0
     )
-    record("dsp_flat_dc_pcm", ok, f"mean={loud['mean_level']:.3f}")
+    assert ok, f"mean={loud['mean_level']:.3f}"
 
 
 def test_empty_pcm() -> None:
@@ -319,7 +271,7 @@ def test_empty_pcm() -> None:
         # duration_seconds is rounded to 3 decimals
         and abs(result["duration_seconds"] - 200.0 / RATE) < 1e-3
     )
-    record("dsp_empty_pcm", ok, f"duration={result['duration_seconds']:.5f}")
+    assert ok, f"duration={result['duration_seconds']:.5f}"
 
 
 # ---------------------------------------------------------------------------
@@ -327,22 +279,13 @@ def test_empty_pcm() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_fixtures_created() -> None:
-    try:
-        create_fixtures()
-    except runner.FFmpegError as exc:
-        record("fixtures_created", False, f"{exc} {exc.stderr_tail or ''}")
-        return
-    sizes = {key: path.stat().st_size for key, path in FIXTURE_PATHS.items()}
-    record(
-        "fixtures_created",
-        all(size > 0 for size in sizes.values()),
-        str(sizes),
-    )
+def test_fixtures_created(clips: dict[str, Path]) -> None:
+    sizes = {key: path.stat().st_size for key, path in clips.items()}
+    assert all(size > 0 for size in sizes.values()), str(sizes)
 
 
-def test_beat_payload(server) -> None:
-    payload = call(server, "analyze_audio", {"path": BEAT_POSIX})
+def test_beat_payload(clips: dict[str, Path], call) -> None:
+    payload = call("analyze_audio", {"path": BEAT_POSIX})
     ok = (
         set(payload) == PAYLOAD_KEYS
         and payload["input"] == BEAT_POSIX
@@ -350,11 +293,11 @@ def test_beat_payload(server) -> None:
         and isinstance(payload["tempo"], dict)
         and set(payload["tempo"]) == TEMPO_KEYS
     )
-    record("beat_payload", ok, f"keys={sorted(payload)} duration={payload['duration_seconds']:.2f}")
+    assert ok, f"keys={sorted(payload)} duration={payload['duration_seconds']:.2f}"
 
 
-def test_beat_tempo(server) -> None:
-    payload = call(server, "analyze_audio", {"path": BEAT_POSIX})
+def test_beat_tempo(clips: dict[str, Path], call) -> None:
+    payload = call("analyze_audio", {"path": BEAT_POSIX})
     tempo = payload["tempo"]
     # The fixture is 120 BPM, but the autocorrelation estimator applies no
     # octave correction, so it may report the subharmonic (measured: 60 BPM).
@@ -367,18 +310,16 @@ def test_beat_tempo(server) -> None:
         and 0.0 <= tempo["first_beat_seconds"] < tempo["beat_period_seconds"]
         and 0.0 < tempo["confidence"] <= 1.0
     )
-    record(
-        "beat_tempo",
-        ok,
+    assert ok, (
         f"bpm={tempo['bpm']:.2f} period={tempo['beat_period_seconds']:.3f} "
         f"phase={tempo['first_beat_seconds']:.3f} conf={tempo['confidence']:.3f}"
         if tempo
-        else "tempo=None",
+        else "tempo=None"
     )
 
 
-def test_beat_onsets(server) -> None:
-    payload = call(server, "analyze_audio", {"path": BEAT_POSIX})
+def test_beat_onsets(clips: dict[str, Path], call) -> None:
+    payload = call("analyze_audio", {"path": BEAT_POSIX})
     onsets = payload["onsets"]
     # True click spacing is 0.5 s (120 BPM); measured gaps: 0.487-0.511.
     hop = 0.5
@@ -394,17 +335,15 @@ def test_beat_onsets(server) -> None:
             for a, b in zip(onsets, onsets[1:])
         )
     )
-    record(
-        "beat_onsets",
-        ok,
+    assert ok, (
         f"count={payload['onset_count']} first={onsets[0]['time']:.3f}"
         if onsets
-        else "no onsets",
+        else "no onsets"
     )
 
 
-def test_beat_loudness(server) -> None:
-    payload = call(server, "analyze_audio", {"path": BEAT_POSIX})
+def test_beat_loudness(clips: dict[str, Path], call) -> None:
+    payload = call("analyze_audio", {"path": BEAT_POSIX})
     loud = payload["loudness"]
     profile = loud["profile"]
     ok = (
@@ -417,15 +356,14 @@ def test_beat_loudness(server) -> None:
             for i, entry in enumerate(profile)
         )
     )
-    record(
-        "beat_loudness",
-        ok,
-        f"bins={len(profile)} peak={loud['peak_level']:.3f} mean={loud['mean_level']:.3f}",
+    assert ok, (
+        f"bins={len(profile)} peak={loud['peak_level']:.3f} "
+        f"mean={loud['mean_level']:.3f}"
     )
 
 
-def test_tone_flat(server) -> None:
-    payload = call(server, "analyze_audio", {"path": TONE_POSIX})
+def test_tone_flat(clips: dict[str, Path], call) -> None:
+    payload = call("analyze_audio", {"path": TONE_POSIX})
     tempo = payload["tempo"]
     loud = payload["loudness"]
     profile = loud["profile"]
@@ -438,73 +376,43 @@ def test_tone_flat(server) -> None:
         and all(0.9 <= entry["level"] <= 1.0 for entry in profile)
         and (tempo is None or tempo["confidence"] < 0.3)
     )
-    record(
-        "tone_flat",
-        ok,
+    assert ok, (
         f"onsets={payload['onset_count']} duration={payload['duration_seconds']:.2f} "
-        f"peak={loud['peak_level']:.3f} tempo={'None' if tempo is None else f'{tempo['bpm']:.1f}@{tempo['confidence']:.3f}'}",
+        f"peak={loud['peak_level']:.3f} tempo={'None' if tempo is None else f'{tempo['bpm']:.1f}@{tempo['confidence']:.3f}'}"
     )
 
 
-def test_no_audio_error(server) -> None:
-    text = call_expect_error(server, "analyze_audio", {"path": NOAUDIO_POSIX})
-    record("no_audio_error", bool(text.strip()), _first(text))
+def test_no_audio_error(clips: dict[str, Path], call_error) -> None:
+    text = call_error("analyze_audio", {"path": NOAUDIO_POSIX})
+    assert bool(text.strip()), _first(text)
 
 
-def test_traversal_error(server) -> None:
-    text = call_expect_error(
-        server, "analyze_audio", {"path": "input/footage/../../README.md"}
+def test_traversal_error(call_error) -> None:
+    text = call_error(
+        "analyze_audio", {"path": "input/footage/../../README.md"}
     )
-    record("traversal_error", "must live inside" in text, _first(text))
+    assert "must live inside" in text, _first(text)
 
 
-def test_missing_file_error(server) -> None:
-    text = call_expect_error(
-        server, "analyze_audio", {"path": "input/footage/___nope.mp4"}
+def test_missing_file_error(call_error) -> None:
+    text = call_error(
+        "analyze_audio", {"path": "input/footage/___nope.mp4"}
     )
-    record("missing_file_error", "not an existing file" in text, _first(text))
+    assert "not an existing file" in text, _first(text)
 
 
-def test_blank_path_error(server) -> None:
-    text = call_expect_error(server, "analyze_audio", {"path": "   "})
-    record("blank_path_error", "must not be empty" in text, _first(text))
+def test_blank_path_error(call_error) -> None:
+    text = call_error("analyze_audio", {"path": "   "})
+    assert "must not be empty" in text, _first(text)
 
 
-# ---------------------------------------------------------------------------
-
-
-def main() -> int:
-    server = create_server()
-    pcm_before = _pcm_scratch_files()
-    try:
-        test_envelope_square()
-        test_envelope_sine()
-        test_pick_onsets_gap()
-        test_onset_cap_truncates()
-        test_tempo_clicks()
-        test_silent_pcm()
-        test_flat_dc_pcm()
-        test_empty_pcm()
-        test_fixtures_created()
-        test_beat_payload(server)
-        test_beat_tempo(server)
-        test_beat_onsets(server)
-        test_beat_loudness(server)
-        test_tone_flat(server)
-        test_no_audio_error(server)
-        test_traversal_error(server)
-        test_missing_file_error(server)
-        test_blank_path_error(server)
-    finally:
-        for path in FIXTURE_PATHS.values():
-            path.unlink(missing_ok=True)
-        pcm_after = _pcm_scratch_files()
-        leftover = pcm_after - pcm_before
-        record("pcm_scratch_cleaned", not leftover, f"leftover={sorted(leftover)}")
-    failures = [item for item in RESULTS if item[1] != "PASS"]
-    print(f"\n{len(RESULTS) - len(failures)}/{len(RESULTS)} passed")
-    return 1 if failures else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+def test_pcm_scratch_cleaned(clips: dict[str, Path], call) -> None:
+    # The analyze_audio tool decodes media to a transient analyze_*.pcm
+    # scratch file (system temp, falling back to <project>/.tmp) and must
+    # delete it. The original script snapshotted both scratch locations
+    # before/after the whole run; pytest gives no ordering guarantee between
+    # tests, so the before/after delta is measured around one tool call.
+    before = _pcm_scratch_files()
+    call("analyze_audio", {"path": BEAT_POSIX})
+    leftover = _pcm_scratch_files() - before
+    assert not leftover, f"leftover={sorted(leftover)}"
