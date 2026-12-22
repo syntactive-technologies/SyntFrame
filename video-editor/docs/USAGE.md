@@ -149,7 +149,7 @@ Connect an MCP client using the endpoint:
 http://127.0.0.1:8765/mcp
 ```
 
-The client can initialize the session, list available tools and invoke them as needed. Stop the server with `Ctrl+C`.
+The client can initialize the session, list available tools and invoke them as needed. Stop the server with `Ctrl+C`, or from another shell with `python run_server.py --stop` (D-023) — handy once the terminal that started it is gone.
 
 Keep this endpoint on loopback for local testing. Do not expose it directly to the internet.
 

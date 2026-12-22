@@ -65,6 +65,8 @@ video-editor/
 - **Local testing (streamable HTTP)** — for environments where spawning a
   stdio subprocess from an agent shell is restricted; see
   `docs/ARCHITECTURE.md` § Transports.
+- **Stop a local server** — `python run_server.py --stop` (D-023) force-kills
+  the `--http` server and any FFmpeg children by its recorded PID.
 
 ## Tools
 

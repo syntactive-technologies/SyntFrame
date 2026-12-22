@@ -343,3 +343,32 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   documents migrate to the v2 format automatically on load (clips placed back
   to back on the default video track using their probed durations); documents
   of any other unknown version are rejected.
+
+## D-023 — The HTTP server records a PID file and can be stopped with --stop
+
+- **Context:** the streamable-HTTP transport (D-007) is for local testing, and
+  a `--http` server is long-lived: it blocks in the very process that started
+  it (uvicorn runs in-process, D-007). Once the terminal that launched it is
+  gone — or an agent cannot `Ctrl+C` it — there was no way to stop it short of
+  hunting for the PID by port and killing it by hand.
+- **Decision:** `python run_server.py --http` writes its own PID to
+  `video-editor/.server.pid` right before it starts serving, and
+  `python run_server.py --stop` reads that file and force-kills the recorded
+  process tree with `taskkill /F /T` — the `/T` flag takes down any FFmpeg
+  children with it. The PID file is a plain integer, project-level, and is
+  already covered by the `*.pid` `.gitignore` rule. The stdio path used by MCP
+  hosts writes no PID file (it is not a long-lived, stoppable service). `--stop`
+  reports a clean error and exits nonzero when there is nothing to stop, and
+  removes a stale PID file left behind by a server that already died. The PID
+  write is best-effort: a failure to write it only disables `--stop`, never
+  serving. Implemented in `run_server.py` only — no new dependency (no psutil),
+  no argparse, no POSIX-only `os.kill`.
+- **Consequences:** a `--http` server can be stopped from any shell via
+  `run_server.py --stop`, which is exactly what an agent needs to reclaim a
+  test server after its originating terminal is gone. The PID file tracks one
+  server — the most recently started one — so running several `--http`
+  instances at once is not supported. Graceful shutdown (`Ctrl+C`) removes the
+  file automatically; a hard kill leaves a stale file that `--stop` cleans up
+  on the next run. `test_smoke_http_server.py` still passes: it spawns `--http`
+  as a subprocess and stops it with `proc.terminate()`, not `--stop`, and the
+  PID write can never take the server down.
