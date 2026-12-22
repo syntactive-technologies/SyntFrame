@@ -43,12 +43,17 @@ FIXTURE_B_POSIX = f"input/footage/{FIXTURE_B}"
 FIXTURE_C_POSIX = f"input/footage/{FIXTURE_C}"
 FIXTURE_D_POSIX = f"input/footage/{FIXTURE_D}"
 
-# The three renders produced by the lifecycle; verified to survive
-# project deletion (renders are kept when a project document is removed).
-OUT_BUILD_DEFAULT = "___tl_proj_timeline.mp4"  # clip_1 + clip_4 (copy)
-OUT_BUILD_MIXED = "___tl_mixed.mp4"            # clip_1 + clip_2 (re-encode)
-OUT_BUILD_SILENT = "___tl_silent.mp4"          # clip_1 + clip_3 (re-encode)
-PRODUCED_OUTPUTS = [OUT_BUILD_DEFAULT, OUT_BUILD_MIXED, OUT_BUILD_SILENT]
+# The renders produced by the lifecycle; verified to survive project
+# deletion (renders are kept when a project document is removed).
+OUT_BUILD_DEFAULT = "___tl_proj_timeline.mp4"   # clip_1 + clip_4 (copy)
+OUT_BUILD_MIXED = "___tl_mixed.mp4"             # clip_1 + clip_2 (re-encode)
+OUT_BUILD_SILENT = "___tl_silent.mp4"           # clip_1 + clip_3 (re-encode)
+OUT_BUILD_TRIMMED = "___tl_trimmed.mp4"         # clip_5 + clip_4 (trim -> re-encode)
+OUT_BUILD_TRIM_SILENT = "___tl_trim_silent.mp4"  # clip_6 + clip_1 (trim + silence)
+PRODUCED_OUTPUTS = [
+    OUT_BUILD_DEFAULT, OUT_BUILD_MIXED, OUT_BUILD_SILENT,
+    OUT_BUILD_TRIMMED, OUT_BUILD_TRIM_SILENT,
+]
 
 
 def _first(text: str) -> str:
@@ -340,6 +345,79 @@ def test_build_refuses_overwrite(call_error, clips) -> None:
     assert "already exists" in text, _first(text)
 
 
+def test_build_applies_source_trim(call, clips) -> None:
+    # clip_5 is FIXTURE_A (25 fps, 2 s) with source_in_frame=10 and
+    # source_out_frame=40: a 1.0 s segment, even though the file is 2 s.
+    # clip_1 + clip_4 are otherwise stream-copy compatible, so the trim must
+    # force the re-encode path (frame-accurate cuts cannot be stream-copied).
+    added = call(
+        "add_timeline_clip",
+        {
+            "name": PROJECT_NAME,
+            "path": FIXTURE_A_POSIX,
+            "label": "trimmed",
+            "source_in_frame": 10,
+            "source_out_frame": 40,
+        },
+    )
+    added_id = added["clip"]["id"]
+    payload = call(
+        "build_timeline",
+        {
+            "name": PROJECT_NAME,
+            "clip_ids": [added_id, "clip_4"],
+            "output_name": OUT_BUILD_TRIMMED,
+        },
+    )
+    duration = payload.get("output_duration_seconds")
+    assert (
+        payload["method"] == "re-encode"
+        and payload["output"] == f"output/{OUT_BUILD_TRIMMED}"
+        and payload["clip_ids"] == [added_id, "clip_4"]
+        and payload["clips"][0]["source_in_frame"] == 10
+        and payload["clips"][0]["source_out_frame"] == 40
+        and payload["clips"][1]["source_in_frame"] is None
+        and payload["clips"][1]["source_out_frame"] is None
+        and duration is not None
+        and 2.7 <= duration <= 3.3
+        and payload.get("build_id") == "build_4"
+    ), json.dumps(payload)
+
+
+def test_build_applies_trim_with_silent_clip(call, clips) -> None:
+    # clip_6 is FIXTURE_C (video-only, 25 fps, 2 s) trimmed to frames 0..10
+    # (0.4 s). The synthesized silence must cover only the trimmed length:
+    # a full-file silence would make the output ~4 s instead of ~2.4 s.
+    added = call(
+        "add_timeline_clip",
+        {
+            "name": PROJECT_NAME,
+            "path": FIXTURE_C_POSIX,
+            "label": "trimmed-silent",
+            "source_in_frame": 0,
+            "source_out_frame": 10,
+        },
+    )
+    added_id = added["clip"]["id"]
+    payload = call(
+        "build_timeline",
+        {
+            "name": PROJECT_NAME,
+            "clip_ids": [added_id, "clip_1"],
+            "output_name": OUT_BUILD_TRIM_SILENT,
+        },
+    )
+    duration = payload.get("output_duration_seconds")
+    assert (
+        payload["method"] == "re-encode"
+        and payload["output"] == f"output/{OUT_BUILD_TRIM_SILENT}"
+        and payload["clips"][0]["source_out_frame"] == 10
+        and duration is not None
+        and 2.1 <= duration <= 2.7
+        and payload.get("build_id") == "build_5"
+    ), json.dumps(payload)
+
+
 # ---------------------------------------------------------------------------
 # list / get / delete
 # ---------------------------------------------------------------------------
@@ -353,8 +431,8 @@ def test_list_projects(call) -> None:
     )
     assert (
         entry is not None
-        and entry["clip_count"] == 4
-        and entry["build_count"] == 3
+        and entry["clip_count"] == 6
+        and entry["build_count"] == 5
         and payload["count"] == len(payload["projects"])
     ), json.dumps(entry)
 
@@ -365,7 +443,7 @@ def test_get_project_records(call) -> None:
     builds = payload["builds"]
     assert (
         clips.get("clip_1", {}).get("label") == "intro"
-        and len(builds) == 3
+        and len(builds) == 5
         and builds[0]["id"] == "build_1"
         and builds[0]["method"] == "copy"
         and builds[0]["clip_ids"] == ["clip_1", "clip_4"]
@@ -376,6 +454,12 @@ def test_get_project_records(call) -> None:
         and builds[1]["output"] == f"output/{OUT_BUILD_MIXED}"
         and builds[2]["id"] == "build_3"
         and builds[2]["output"] == f"output/{OUT_BUILD_SILENT}"
+        and builds[3]["id"] == "build_4"
+        and builds[3]["method"] == "re-encode"
+        and builds[3]["output"] == f"output/{OUT_BUILD_TRIMMED}"
+        and builds[4]["id"] == "build_5"
+        and builds[4]["method"] == "re-encode"
+        and builds[4]["output"] == f"output/{OUT_BUILD_TRIM_SILENT}"
     ), json.dumps([b["id"] for b in builds])
 
 
@@ -399,8 +483,8 @@ def test_delete_project_keeps_renders(call) -> None:
     )
     assert (
         payload["deleted"] is True
-        and payload["clips_removed"] == 4
-        and payload["builds_removed"] == 3
+        and payload["clips_removed"] == 6
+        and payload["builds_removed"] == 5
         and "kept" in payload["note"]
         and gone
         and PROJECT_NAME not in names

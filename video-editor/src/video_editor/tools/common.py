@@ -200,16 +200,33 @@ def concat_compatible(summaries: list[dict[str, Any]]) -> bool:
 
 
 def run_concat(
-    inputs: list[Path], summaries: list[dict[str, Any]], out_path: Path
+    inputs: list[Path],
+    summaries: list[dict[str, Any]],
+    out_path: Path,
+    trims: list[tuple[float, float | None] | None] | None = None,
 ) -> str:
     """Join *inputs* into *out_path* using the D-013 strategy.
 
     Every input must already be resolved and probed (exactly one video
-    stream each). Returns the join method actually used: ``"copy"`` (stream
-    copy via the concat demuxer) or ``"re-encode"`` (normalizing
+    stream each). *trims* holds one entry per input: ``None`` (no trim) or
+    ``(start_seconds, end_seconds)`` where ``end_seconds`` may be ``None``
+    for "to the end of the file"; a trim is applied frame-accurately and
+    forces the re-encode path, because a stream-copy concat can only cut on
+    container boundaries. Returns the join method actually used: ``"copy"``
+    (stream copy via the concat demuxer) or ``"re-encode"`` (normalizing
     filter_complex). Raises ToolError on an anticipated failure (D-011);
     out_path must not exist yet (the ``-n`` flag enforces D-003).
     """
+    if trims is None:
+        trims = [None] * len(inputs)
+    if len(trims) != len(inputs):
+        raise ToolError(
+            f"trims must have one entry per input ({len(inputs)}), "
+            f"got {len(trims)}"
+        )
+    if any(trim is not None for trim in trims):
+        _concat_reencode(inputs, summaries, out_path, trims)
+        return "re-encode"
     if concat_compatible(summaries):
         _concat_copy(inputs, out_path)
         return "copy"
@@ -241,9 +258,14 @@ def _concat_copy(inputs: list[Path], out_path: Path) -> None:
 
 
 def _concat_reencode(
-    inputs: list[Path], summaries: list[dict[str, Any]], out_path: Path
+    inputs: list[Path],
+    summaries: list[dict[str, Any]],
+    out_path: Path,
+    trims: list[tuple[float, float | None] | None] | None = None,
 ) -> None:
-    """Normalizing re-encode join via filter_complex (inputs differ)."""
+    """Normalizing re-encode join via filter_complex (inputs differ or trims)."""
+    if trims is None:
+        trims = [None] * len(inputs)
     reference = summaries[0]["video"][0]
     width = reference["width"]
     height = reference["height"]
@@ -258,8 +280,19 @@ def _concat_reencode(
     any_audio = any(summary["audio"] for summary in summaries)
 
     for index, summary in enumerate(summaries):
+        trim = trims[index]
+        if trim is not None:
+            start_s, end_s = trim
+            trim_spec = f"start={start_s:g}"
+            if end_s is not None:
+                trim_spec += f":end={end_s:g}"
+            v_trim = f"trim={trim_spec},setpts=PTS-STARTPTS,"
+            a_trim = f"atrim={trim_spec},asetpts=PTS-STARTPTS,"
+        else:
+            v_trim = ""
+            a_trim = ""
         chain = (
-            f"[{index}:v]scale={width}:{height}:"
+            f"[{index}:v]{v_trim}scale={width}:{height}:"
             f"force_original_aspect_ratio=decrease,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
         )
@@ -270,15 +303,27 @@ def _concat_reencode(
         if any_audio:
             if summary["audio"]:
                 filters.append(
-                    f"[{index}:a]aresample=44100,"
+                    f"[{index}:a]{a_trim}aresample=44100,"
                     f"aformat=sample_fmts=fltp:channel_layouts=stereo[a{index}]"
                 )
             else:
                 # anullsrc is an infinite source and stalls the concat filter;
-                # synthesize finite silence matching the segment's video length
-                # exactly. The concat filter does not trim surplus audio from
+                # synthesize finite silence matching the segment's video
+                # length exactly (the trimmed length when the clip carries a
+                # trim). The concat filter does not trim surplus audio from
                 # its output, so any overshoot would lengthen the joined file.
-                duration = summary["format"].get("duration_seconds")
+                if trim is not None:
+                    start_s, end_s = trim
+                    duration = (
+                        (end_s - start_s)
+                        if end_s is not None
+                        else (
+                            summary["format"].get("duration_seconds") or 0
+                        )
+                        - start_s
+                    )
+                else:
+                    duration = summary["format"].get("duration_seconds")
                 if not duration or duration <= 0:
                     raise ToolError(
                         f"{_rel(inputs[index])} has no audio stream and no "

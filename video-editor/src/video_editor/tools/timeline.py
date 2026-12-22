@@ -219,7 +219,10 @@ def register(server: MCPServer) -> None:
             "result. Uses the same join strategy as concatenate_videos "
             "(D-013): stream copy when every clip is codec/resolution/fps "
             "compatible, otherwise a normalizing re-encode with silent audio "
-            "added to clips that have none. Each selected clip is re-probed "
+            "added to clips that have none. Clips carrying "
+            "source_in_frame/source_out_frame are trimmed frame-accurately "
+            "(which forces the re-encode path even when all clips are "
+            "otherwise compatible). Each selected clip is re-probed "
             "at build time, so a clip whose file changed or disappeared fails "
             "with a clear message. The output file is never overwritten; "
             "<output_name> defaults to '<project>_timeline.mp4'."
@@ -261,6 +264,7 @@ def register(server: MCPServer) -> None:
         # hint, the file on disk is the truth.
         paths: list[Path] = []
         summaries: list[dict[str, Any]] = []
+        trims: list[tuple[float, float | None] | None] = []
         for clip in clips:
             path = _resolve_clip_path(clip)
             summary = _probe_summary(path)
@@ -269,11 +273,32 @@ def register(server: MCPServer) -> None:
                     f"clip {clip['id']} ({_rel(path)}) must have exactly one "
                     f"video stream, found {len(summary['video'])}"
                 )
+            # A clip's stored source_in_frame/source_out_frame is applied
+            # frame-accurately at build time; convert frames to seconds with
+            # the freshly probed fps (the file on disk is the truth).
+            source_in = clip.get("source_in_frame") or 0
+            source_out = clip.get("source_out_frame")
+            if source_in or source_out is not None:
+                fps = summary["video"][0].get("fps")
+                if not fps or fps <= 0:
+                    raise ToolError(
+                        f"clip {clip['id']} ({_rel(path)}) carries a source "
+                        "trim but has no determinable fps; pre-trim the clip "
+                        "with trim_video instead"
+                    )
+                trims.append(
+                    (
+                        source_in / fps,
+                        (source_out / fps) if source_out is not None else None,
+                    )
+                )
+            else:
+                trims.append(None)
             paths.append(path)
             summaries.append(summary)
 
         out_path = _resolve_output(output_name, default=f"{name}_timeline.mp4")
-        method = run_concat(paths, summaries, out_path)
+        method = run_concat(paths, summaries, out_path, trims)
 
         # _render_result registers the render lineage (advisory, D-019) and
         # best-effort probes the output duration; "input" is the first clip.
@@ -289,6 +314,8 @@ def register(server: MCPServer) -> None:
                 "resolution": f"{clip.get('width')}x{clip.get('height')}",
                 "fps": clip.get("fps"),
                 "has_audio": clip.get("audio_codec") is not None,
+                "source_in_frame": clip.get("source_in_frame"),
+                "source_out_frame": clip.get("source_out_frame"),
             }
             for clip in clips
         ]
