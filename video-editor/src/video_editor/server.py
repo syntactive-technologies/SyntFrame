@@ -61,11 +61,15 @@ SERVER_INSTRUCTIONS = (
     "and list_assets/get_asset_info report status (rename_output and "
     "delete_output keep it in sync). "
     "Build multi-clip sequences with timeline projects: "
-    "create_timeline_project, add_timeline_clip (footage, resources, or "
-    "earlier renders), build_timeline (joins clips in order with the same "
-    "strategy as concatenate_videos), list_timeline_projects, "
-    "get_timeline_project, and delete_timeline_project (project plans live "
-    "under projects/; their renders go to output/). "
+    "create_timeline_project (starts with a video track and an audio track), "
+    "add_timeline_clip (footage, resources, or earlier renders; choose the "
+    "track, start frame, source trim, and volume), update_timeline_clip and "
+    "remove_timeline_clip to edit placements, add_timeline_track for more "
+    "layers, build_timeline (validates the project, then joins clips in "
+    "order with the same strategy as concatenate_videos), "
+    "list_timeline_projects, get_timeline_project, and "
+    "delete_timeline_project (project plans live under projects/; their "
+    "renders go to output/). "
     "Inputs under input/ are read-only; every render is written to output/ "
     "and existing outputs are never overwritten."
 )
@@ -74,7 +78,7 @@ SERVER_INSTRUCTIONS = (
 def create_server() -> MCPServer:
     """Build the MCPServer and register all tool modules (M3 inspection, M4
     editing/outputs/effects, captions, media composition, audio analysis,
-    asset registry, M5.1 timeline projects) and the /health HTTP endpoint."""
+    asset registry, M5.2 timeline projects) and the /health HTTP endpoint."""
     server = MCPServer(
         name=SERVER_NAME,
         version=SERVER_VERSION,

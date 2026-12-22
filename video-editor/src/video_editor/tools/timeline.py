@@ -1,12 +1,17 @@
-"""Timeline tools (M5.1): persistent clip sequences (DECISIONS.md D-021).
+"""Timeline tools (M5.2): persistent, placed clip sequences (D-021, D-022).
 
-Six tools manage timeline projects and build them into renders:
+Nine tools manage timeline projects and build them into renders:
 
-* ``create_timeline_project`` — start a named project under ``projects/``.
-* ``add_timeline_clip`` — append a clip (footage, resource, or earlier
-  render, D-020) with a probe snapshot.
-* ``build_timeline`` — render the selected clips, in order, into ``output/``
-  using the shared ``run_concat`` join strategy (D-013) and record a build.
+* ``create_timeline_project`` — start a named project under ``projects/``
+  with the two default tracks (D-022).
+* ``add_timeline_clip`` — place a clip (footage, resource, or earlier
+  render, D-020) on a track at a frame range, with a probe snapshot.
+* ``update_timeline_clip`` / ``remove_timeline_clip`` — edit or drop a
+  clip's placement; changes are validated before anything is written.
+* ``add_timeline_track`` — add another video or audio track.
+* ``build_timeline`` — validate the document, render the selected clips, in
+  order, into ``output/`` using the shared ``run_concat`` join strategy
+  (D-013), and record a build.
 * ``list_timeline_projects`` / ``get_timeline_project`` /
   ``delete_timeline_project`` — project management.
 
@@ -55,10 +60,11 @@ def register(server: MCPServer) -> None:
         title="Create timeline project",
         description=(
             "Create an empty timeline project named <name> under projects/"
-            " (a JSON plan, not a copy of your media). Fails if the project "
-            "already exists — existing projects are never overwritten. "
-            "Add clips with add_timeline_clip, then render with "
-            "build_timeline."
+            " (a JSON plan, not a copy of your media). The project starts "
+            "with two default tracks: track_1 (video) and track_2 (audio) "
+            "(D-022). Fails if the project already exists — existing "
+            "projects are never overwritten. Add clips with "
+            "add_timeline_clip, then render with build_timeline."
         ),
     )
     def create_timeline_project(name: str) -> dict[str, Any]:
@@ -70,27 +76,135 @@ def register(server: MCPServer) -> None:
             "project": data["name"],
             "created_at": data["created_at"],
             "project_file": f"projects/{name}.json",
+            "tracks": data["tracks"],
         }
 
     @server.tool(
         name="add_timeline_clip",
         title="Add timeline clip",
         description=(
-            "Append a clip to timeline project <name>. <path> may be footage, "
+            "Place a clip in timeline project <name>. <path> may be footage, "
             "a resource, or an earlier render under output/ (chained edits, "
-            "D-020); it must contain exactly one video stream. The clip is "
-            "stored as a reference plus a probe snapshot — the media file is "
-            "not moved or copied. Adding the same file twice is allowed (a "
-            "clip list is a sequence)."
+            "D-020). Clips on the default video track (track_1) must contain "
+            "exactly one video stream; audio-only media belongs on an audio "
+            "track (pass track='track_2'). Placement (D-022): <track> picks "
+            "the target track (default: the first video track); <start_frame> "
+            "defaults to the first free frame on that track; "
+            "<source_in_frame>/<source_out_frame> trim the source (out "
+            "defaults to the end); <volume> is playback volume (default 1.0). "
+            "The clip is stored as a reference plus a probe snapshot — the "
+            "media file is not moved or copied. Adding the same file twice is "
+            "allowed (a track is a sequence, not a set). Overlapping placements "
+            "on the same track are rejected."
         ),
     )
-    def add_timeline_clip(name: str, path: str, label: str | None = None) -> dict[str, Any]:
+    def add_timeline_clip(
+        name: str,
+        path: str,
+        label: str | None = None,
+        track: str | None = None,
+        start_frame: int | None = None,
+        source_in_frame: int | None = None,
+        source_out_frame: int | None = None,
+        volume: float | None = None,
+    ) -> dict[str, Any]:
         try:
-            clip = timeline.add_clip(name, path, label=label)
+            clip = timeline.add_clip(
+                name,
+                path,
+                label=label,
+                track=track,
+                start_frame=start_frame,
+                source_in_frame=source_in_frame,
+                source_out_frame=source_out_frame,
+                volume=volume,
+            )
             data = timeline.load_project(name)
         except timeline.TimelineError as exc:
             raise ToolError(str(exc)) from exc
         return {"project": name, "clip": clip, "clip_count": len(data["clips"])}
+
+    @server.tool(
+        name="update_timeline_clip",
+        title="Update timeline clip",
+        description=(
+            "Change the placement of clip <clip_id> in timeline project "
+            "<name>. Every parameter is optional; omitted parameters are left "
+            "unchanged. <track> moves the clip to another track (video clips "
+            "need a video track, audio clips an audio track); <start_frame>, "
+            "<source_in_frame>, <source_out_frame> and <volume> adjust "
+            "placement and playback; an empty <label> clears the label. The "
+            "candidate placement is validated before anything is written, so a "
+            "change that would overlap another clip or break track "
+            "compatibility fails and leaves the document untouched (D-022)."
+        ),
+    )
+    def update_timeline_clip(
+        name: str,
+        clip_id: str,
+        track: str | None = None,
+        start_frame: int | None = None,
+        source_in_frame: int | None = None,
+        source_out_frame: int | None = None,
+        volume: float | None = None,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            clip = timeline.update_clip(
+                name,
+                clip_id,
+                track=track,
+                start_frame=start_frame,
+                source_in_frame=source_in_frame,
+                source_out_frame=source_out_frame,
+                volume=volume,
+                label=label,
+            )
+            data = timeline.load_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "clip": clip, "clip_count": len(data["clips"])}
+
+    @server.tool(
+        name="remove_timeline_clip",
+        title="Remove timeline clip",
+        description=(
+            "Remove clip <clip_id> from timeline project <name>. The clip id "
+            "is retired and never reused (D-021). Media files and earlier "
+            "builds are untouched (D-019)."
+        ),
+    )
+    def remove_timeline_clip(name: str, clip_id: str) -> dict[str, Any]:
+        try:
+            removed = timeline.remove_clip(name, clip_id)
+            data = timeline.load_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {
+            "project": name,
+            "clip_id": clip_id,
+            "removed": True,
+            "clip": removed,
+            "clip_count": len(data["clips"]),
+        }
+
+    @server.tool(
+        name="add_timeline_track",
+        title="Add timeline track",
+        description=(
+            "Add a track to timeline project <name>. <kind> is 'video' or "
+            "'audio' (D-022). New projects already have track_1 (video) and "
+            "track_2 (audio); add more when you need parallel layers. Track "
+            "ids are never reused (D-021)."
+        ),
+    )
+    def add_timeline_track(name: str, kind: str, label: str | None = None) -> dict[str, Any]:
+        try:
+            track = timeline.add_track(name, kind, label=label)
+            data = timeline.load_project(name)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "track": track, "track_count": len(data["tracks"])}
 
     @server.tool(
         name="build_timeline",
@@ -98,14 +212,17 @@ def register(server: MCPServer) -> None:
         description=(
             "Render timeline project <name> from the clips listed in "
             "<clip_ids>, in the given order, into output/ and record a build "
-            "entry in the project. Uses the same join strategy as "
-            "concatenate_videos (D-013): stream copy when every clip is "
-            "codec/resolution/fps compatible, otherwise a normalizing "
-            "re-encode with silent audio added to clips that have none. "
-            "Each clip is re-probed at build time, so a clip whose file "
-            "changed or disappeared fails with a clear message. The output "
-            "file is never overwritten; <output_name> defaults to "
-            "'<project>_timeline.mp4'."
+            "entry in the project. The document is validated first (D-022): "
+            "placement errors (overlaps, unknown tracks, bad frame ranges) "
+            "refuse the build with a structured error list; validation "
+            "warnings are advisory and appear as 'validation_warnings' in the "
+            "result. Uses the same join strategy as concatenate_videos "
+            "(D-013): stream copy when every clip is codec/resolution/fps "
+            "compatible, otherwise a normalizing re-encode with silent audio "
+            "added to clips that have none. Each selected clip is re-probed "
+            "at build time, so a clip whose file changed or disappeared fails "
+            "with a clear message. The output file is never overwritten; "
+            "<output_name> defaults to '<project>_timeline.mp4'."
         ),
     )
     def build_timeline(
@@ -118,6 +235,19 @@ def register(server: MCPServer) -> None:
         if not clip_ids:
             raise ToolError(
                 "clip_ids must not be empty; add clips with add_timeline_clip first"
+            )
+
+        # Build pre-gate (D-022): a document with structural placement errors
+        # must never reach FFmpeg. Media existence is *not* checked here —
+        # every selected clip is re-probed below with a per-clip message, and
+        # missing files for clips that are not being built must not block the
+        # render.
+        errors, warnings = timeline.validate_document(data)
+        if errors:
+            raise ToolError(
+                f"timeline project {name!r} failed validation; refusing the "
+                f"build ({len(errors)} error{'s' if len(errors) > 1 else ''}):\n- "
+                + "\n- ".join(errors)
             )
 
         clips: list[dict[str, Any]] = []
@@ -162,6 +292,10 @@ def register(server: MCPServer) -> None:
             }
             for clip in clips
         ]
+        # Validation warnings are advisory (D-019/D-022): the render ran, so
+        # surface them in the result instead of failing.
+        if warnings:
+            result["validation_warnings"] = warnings
 
         # The render already succeeded; a project-record problem must not
         # fail the tool (advisory principle, D-019) — report it as a warning.
@@ -196,8 +330,9 @@ def register(server: MCPServer) -> None:
         name="get_timeline_project",
         title="Get timeline project",
         description=(
-            "Return the full JSON document of timeline project <name>: "
-            "clips (with probe snapshots) and build history."
+            "Return the full JSON document of timeline project <name>: tracks "
+            "(D-022), clips with placement and probe snapshots, and build "
+            "history."
         ),
     )
     def get_timeline_project(name: str) -> dict[str, Any]:

@@ -91,7 +91,7 @@ Numbered sequentially; superseded decisions are marked, never deleted.
 
 ## D-009 — Repo layout: project under `video-editor/` in the existing repo
 
-- **Context:** the workspace root (`D:\Workspace\Programming\AI\MCPVideoEditor`)
+- **Context:** the workspace root (`D:\Workspace\Programming\AI\SyntFrame`)
   is already a git repo containing `venv/`; the tool spec places all project
   content under `video-editor/`.
 - **Decision:** all project files live under `video-editor/`; the venv stays
@@ -311,3 +311,35 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   can point at any chained media (D-020), so timelines can compose earlier
   renders; corrupt or deleted media fails with a clear per-clip message at
   build time instead of an opaque FFmpeg error.
+
+## D-022 — Timeline clips are placed on tracks at frame positions
+
+- **Context:** the M5.1 timeline (D-020, D-021) stored clips as an ordered
+  list of path references: a build concatenated whatever `clip_ids` listed.
+  That model cannot express a sequence — parallel video and audio layers,
+  clips placed at specific frames, source trimming, per-clip volume — so a
+  project could only ever be a linear playlist. Real editing needs placement.
+- **Decision:** a project document gains `tracks` — new projects start with
+  `track_1` (video) and `track_2` (audio), and `add_timeline_track` adds
+  more — and clips gain placement: `track`, `start_frame` (default: first
+  free frame on the track), `source_in_frame`/`source_out_frame` (source
+  trim; out defaults to the end), and `volume` (default 1.0). Placement is
+  validated on every write: `add_timeline_clip` and `update_timeline_clip`
+  validate the candidate clip *before* anything is written, so an overlap or
+  a track-type mismatch fails and leaves the document untouched.
+  `build_timeline` runs document validation as a pre-gate: structural
+  placement errors refuse the build with a structured error list before
+  FFmpeg is invoked, while warnings are advisory (`validation_warnings` in
+  the result, D-019). Media existence is deliberately not part of the
+  pre-gate — missing files for clips not being built must not block a
+  render, and built clips are re-probed anyway (D-021). Clip and track ids
+  are retired, never reused (D-021). Three tools land with it:
+  `update_timeline_clip`, `remove_timeline_clip`, and `add_timeline_track`;
+  the timeline section now has nine tools and the server exposes 35.
+- **Consequences:** sequences can express layers, offsets, trims, and volume
+  without a new render path — builds still join through
+  `tools/common.run_concat()` (D-013). Invalid documents fail fast with a
+  structured error list instead of an opaque FFmpeg error. Version-1 project
+  documents migrate to the v2 format automatically on load (clips placed back
+  to back on the default video track using their probed durations); documents
+  of any other unknown version are rejected.

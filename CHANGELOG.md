@@ -121,6 +121,20 @@ versioning follows semantic versioning once the first release is cut.
   (renders in `output/` are kept). Default output name is
   `<project>_timeline.mp4`; renders never overwrite (D-003). New tests:
   `tests/test_timeline.py`. Server tool count is now 32.
+- **Timeline placement (M5.2):** tracks and frame placement land in the
+  timeline model (D-022): `create_timeline_project` starts projects with two
+  default tracks (`track_1` video, `track_2` audio); `add_timeline_clip`
+  places clips on a track at a frame range with source trim and playback
+  volume (`track`, `start_frame`, `source_in_frame`/`source_out_frame`,
+  `volume`); `update_timeline_clip` edits placement with validation before
+  anything is written; `remove_timeline_clip` drops a clip and retires its
+  id (D-021); `add_timeline_track` adds video or audio layers.
+  `build_timeline` validates the document first: structural placement errors
+  refuse the build with a structured error list, warnings surface as
+  `validation_warnings`. Version-1 project documents migrate to the v2
+  format automatically on load (clips placed back to back on the default
+  video track). Dedicated test coverage for the three new tools is pending,
+  as is an M5.2 verification run. Server tool count is now 35.
 
 ### Verified
 

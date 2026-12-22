@@ -1,18 +1,25 @@
-"""Timeline projects (M5.1): persistent clip sequences stored as JSON.
+"""Timeline projects (M5.2): tracks + clips stored as JSON documents.
 
-A timeline project is a small JSON document under ``projects/<name>.json``
-(DECISIONS.md D-021) that records, in order of addition:
+A timeline project is a placement plan under ``projects/<name>.json``
+(DECISIONS.md D-021/D-022), never a copy of the media. It records:
 
+* **tracks** — ordered placement lanes, either ``video`` or ``audio``
+  (D-022). Every project starts with the default pair ``track_1`` (video)
+  and ``track_2`` (audio); more can be added with ``add_track``;
 * **clips** — references to existing media files (footage, resources, or
   earlier renders under ``output/``, resolved via
-  ``project.resolve_chain_input``, D-020) plus a probe snapshot taken when
-  the clip was added; and
+  ``project.resolve_chain_input``, D-020) placed on a track at an integer
+  frame offset, optionally trimmed (``source_in_frame``/``source_out_frame``)
+  and carrying a playback ``volume``. Each clip keeps a probe snapshot taken
+  when it was added; builds re-probe the files to detect changes; and
 * **builds** — a history of renders produced from the project, each
   recording the clip ids used, the output path, and the join method.
 
-The project JSON is a *plan*, not a copy: clips never move or duplicate the
-media files. Building a timeline delegates to ``tools.common.run_concat``
-(D-013) and renders into ``output/`` only, never overwriting (D-003).
+Format version 2 adds tracks and placement on top of the v1 flat clip list.
+``load_project`` migrates v1 documents automatically and writes them back:
+clips are placed sequentially on the default video track using their probed
+durations converted to frames. Corrupt documents are never silently
+replaced.
 
 This module is pure data + validation: it never imports from ``tools/**``
 (the tool layer wraps every :class:`TimelineError` into ``ToolError``,
@@ -24,6 +31,7 @@ process-wide lock, following the durability rules of D-018.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import threading
@@ -35,8 +43,16 @@ from . import project
 from .media import ffmpeg as runner
 from .media import probe as probe_mod
 
-# Bump only with a migration path; load_project rejects other versions.
-TIMELINE_FORMAT_VERSION = 1
+# Bump only with a migration path; load_project migrates v1 documents and
+# rejects other versions. v2 adds tracks and clip placement (D-022).
+TIMELINE_FORMAT_VERSION = 2
+
+# The only track kinds the schema supports (D-022).
+TRACK_KINDS = ("video", "audio")
+
+# Frame rate assumed for v1 documents that do not record one; every clip
+# keeps its own probed fps, so this only affects the project-level default.
+_DEFAULT_FPS = 25.0
 
 # Guards read-modify-write cycles on project documents (create/add/build/
 # delete). The MCP server is single-process, so one RLock is enough; it is
@@ -123,8 +139,16 @@ def project_path(name: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# document schema
+# document schema (v2)
 # ---------------------------------------------------------------------------
+
+
+def _default_tracks() -> list[dict[str, Any]]:
+    """The two tracks every new project gets (D-022)."""
+    return [
+        {"id": "track_1", "kind": "video", "label": None},
+        {"id": "track_2", "kind": "audio", "label": None},
+    ]
 
 
 def _empty_project(name: str) -> dict[str, Any]:
@@ -132,15 +156,23 @@ def _empty_project(name: str) -> dict[str, Any]:
     return {
         "version": TIMELINE_FORMAT_VERSION,
         "name": name,
+        "fps": _DEFAULT_FPS,
         "created_at": now,
         "updated_at": now,
+        "tracks": _default_tracks(),
         "clips": [],
         "builds": [],
+        "id_counters": {"clip": 0, "track": 2, "build": 0},
     }
 
 
 def _validate_document(data: Any, *, expected_name: str | None = None) -> None:
-    """Reject malformed documents with a clear message (never guess)."""
+    """Reject malformed documents with a clear message (never guess).
+
+    Load-time gate only: shape and identity checks. Deeper placement
+    validation lives in :func:`validate_document`, which the build gate runs
+    before rendering.
+    """
     if not isinstance(data, dict):
         raise TimelineError("project document must be a JSON object")
     if data.get("version") != TIMELINE_FORMAT_VERSION:
@@ -155,21 +187,402 @@ def _validate_document(data: Any, *, expected_name: str | None = None) -> None:
         raise TimelineError(
             f"project document name {name!r} does not match the file {expected_name!r}"
         )
-    for key in ("clips", "builds"):
+    for key in ("tracks", "clips", "builds"):
         if not isinstance(data.get(key), list):
             raise TimelineError(f"project document field {key!r} must be a list")
 
 
-def _next_id(items: list[dict[str, Any]], prefix: str) -> str:
-    """Next free ``<prefix>_<n>`` id; ids are never reused after deletion."""
+def _max_id_suffix(items: list[Any], prefix: str) -> int:
+    """Highest ``<prefix>_<n>`` suffix found among *items* (0 if none)."""
     highest = 0
     for item in items:
+        if not isinstance(item, dict):
+            continue
         item_id = item.get("id")
         if isinstance(item_id, str) and item_id.startswith(f"{prefix}_"):
             suffix = item_id[len(prefix) + 1:]
             if suffix.isdigit():
                 highest = max(highest, int(suffix))
-    return f"{prefix}_{highest + 1}"
+    return highest
+
+
+def _allocate_id(data: dict[str, Any], prefix: str, items_key: str) -> str:
+    """Next free ``<prefix>_<n>`` id from the document's counters.
+
+    Counters are monotonically increasing: ids are never reused after
+    deletion (D-021). A missing or corrupt counter falls back to the highest
+    id suffix present in the list, so hand-edited documents keep working.
+    """
+    counters = data.get("id_counters")
+    if not isinstance(counters, dict):
+        counters = {}
+        data["id_counters"] = counters
+    current = counters.get(prefix)
+    if not isinstance(current, int) or isinstance(current, bool) or current < 0:
+        current = _max_id_suffix(data.get(items_key) or [], prefix)
+    counters[prefix] = current + 1
+    return f"{prefix}_{current + 1}"
+
+
+# ---------------------------------------------------------------------------
+# clip geometry
+# ---------------------------------------------------------------------------
+
+
+def clip_length_frames(clip: dict[str, Any]) -> int | None:
+    """Timeline length of *clip* in frames, or None when unknown.
+
+    Length is measured in the clip's own source frames: with an explicit
+    ``source_out_frame`` it is ``source_out - source_in``; otherwise the
+    probed duration converted with the clip's own fps
+    (``floor(duration_seconds * fps) - source_in``).
+    """
+    source_in = clip.get("source_in_frame")
+    if not isinstance(source_in, int) or isinstance(source_in, bool) or source_in < 0:
+        source_in = 0
+    source_out = clip.get("source_out_frame")
+    if source_out is not None:
+        if isinstance(source_out, int) and not isinstance(source_out, bool):
+            return max(0, source_out - source_in)
+        return None
+    duration = clip.get("duration_seconds")
+    fps = clip.get("fps")
+    if not isinstance(duration, (int, float)) or isinstance(duration, bool):
+        return None
+    if not isinstance(fps, (int, float)) or isinstance(fps, bool) or fps <= 0:
+        return None
+    return max(0, math.floor(duration * fps) - source_in)
+
+
+def find_track(data: dict[str, Any], track_id: str) -> dict[str, Any] | None:
+    """Return the track with *track_id* from a loaded document, else None."""
+    for track in data.get("tracks") or []:
+        if isinstance(track, dict) and track.get("id") == track_id:
+            return track
+    return None
+
+
+def _first_track_of_kind(data: dict[str, Any], kind: str) -> dict[str, Any] | None:
+    for track in data.get("tracks") or []:
+        if isinstance(track, dict) and track.get("kind") == kind:
+            return track
+    return None
+
+
+def _clips_on_track(data: dict[str, Any], track_id: str) -> list[dict[str, Any]]:
+    return [
+        clip
+        for clip in data.get("clips") or []
+        if isinstance(clip, dict) and clip.get("track") == track_id
+    ]
+
+
+def _track_end_frame(data: dict[str, Any], track_id: str) -> int | None:
+    """First free frame on *track_id*, or None when a clip has unknown length.
+
+    A None result means the default start cannot be computed; callers must
+    then require an explicit ``start_frame`` instead of guessing.
+    """
+    end = 0
+    clips = _clips_on_track(data, track_id)
+    if not clips:
+        return 0
+    for clip in clips:
+        length = clip_length_frames(clip)
+        if length is None:
+            return None
+        start = clip.get("start_frame")
+        if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+            return None
+        end = max(end, start + length)
+    return end
+
+
+def _check_optional_frame(value: Any, field: str) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise TimelineError(f"{field} must be an integer >= 0, got {value!r}")
+    return value
+
+
+def _validate_clip_placement(
+    data: dict[str, Any], clip: dict[str, Any], *, exclude_id: str | None = None
+) -> None:
+    """Validate one clip's placement against the document (atomic updates).
+
+    Raises TimelineError when the clip references an unknown track, when its
+    streams do not match the track kind, when ``source_out_frame`` is not
+    greater than ``source_in_frame``, or when it would overlap another clip
+    with a known length on the same track. Clips with unknown durations are
+    skipped in the overlap check (the deep validator warns about them).
+    """
+    clip_id = clip.get("id")
+    track_id = clip.get("track")
+    track = find_track(data, track_id) if isinstance(track_id, str) else None
+    if track is None:
+        raise TimelineError(
+            f"clip {clip_id!r} references unknown track {track_id!r} "
+            f"(see get_timeline_project)"
+        )
+    has_video = clip.get("width") is not None or clip.get("video_codec") is not None
+    has_audio = clip.get("audio_codec") is not None
+    if track["kind"] == "video" and not has_video:
+        raise TimelineError(
+            f"clip {clip_id!r} cannot sit on video track {track_id!r}: "
+            f"it has no video stream"
+        )
+    if track["kind"] == "audio" and not has_audio:
+        raise TimelineError(
+            f"clip {clip_id!r} cannot sit on audio track {track_id!r}: "
+            f"it has no audio stream"
+        )
+    source_in = clip.get("source_in_frame")
+    if not isinstance(source_in, int) or isinstance(source_in, bool) or source_in < 0:
+        source_in = 0
+    source_out = clip.get("source_out_frame")
+    if source_out is not None and source_out <= source_in:
+        raise TimelineError(
+            f"clip {clip_id!r}: source_out_frame {source_out} must be greater "
+            f"than source_in_frame {source_in}"
+        )
+    length = clip_length_frames(clip)
+    if length is None:
+        return  # unknown duration: overlap checks are skipped
+    start = clip.get("start_frame")
+    if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+        raise TimelineError(f"clip {clip_id!r} has invalid start_frame {start!r}")
+    for other in _clips_on_track(data, track_id):
+        if exclude_id is not None and other.get("id") == exclude_id:
+            continue
+        other_length = clip_length_frames(other)
+        if other_length is None:
+            continue
+        other_start = other.get("start_frame")
+        if not isinstance(other_start, int) or isinstance(other_start, bool):
+            continue
+        if start < other_start + other_length and other_start < start + length:
+            raise TimelineError(
+                f"clip {clip_id!r} would overlap clip {other.get('id')!r} on "
+                f"track {track_id!r}: [{start}, {start + length}) intersects "
+                f"[{other_start}, {other_start + other_length})"
+            )
+
+
+def validate_document(
+    data: Any, *, check_media: bool = False
+) -> tuple[list[str], list[str]]:
+    """Deep validation of a loaded project document (D-022).
+
+    Returns ``(errors, warnings)``: errors make the document invalid (builds
+    refuse to run), warnings flag things a human should look at (unknown clip
+    durations, which skip overlap checks). With *check_media*, every clip
+    path is also resolved against the project tree
+    (``project.resolve_chain_input``), so a clip whose file has disappeared
+    is reported instead of failing mid-render.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not isinstance(data, dict):
+        return (["project document must be a JSON object"], warnings)
+    if data.get("version") != TIMELINE_FORMAT_VERSION:
+        errors.append(
+            f"unsupported project format version {data.get('version')!r} "
+            f"(expected {TIMELINE_FORMAT_VERSION})"
+        )
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        errors.append("project document has no valid name")
+    fps = data.get("fps")
+    if not isinstance(fps, (int, float)) or isinstance(fps, bool) or fps <= 0:
+        errors.append(
+            f"project fps is invalid: {fps!r} (expected a positive number)"
+        )
+
+    tracks = data.get("tracks")
+    if not isinstance(tracks, list):
+        errors.append("project document field 'tracks' must be a list")
+        tracks = []
+    track_ids: set[str] = set()
+    kind_by_track: dict[str, str] = {}
+    for track in tracks:
+        if not isinstance(track, dict):
+            errors.append("track entry is not a JSON object")
+            continue
+        track_id = track.get("id")
+        if not isinstance(track_id, str) or not track_id:
+            errors.append("track entry has no usable 'id'")
+            continue
+        if track_id in track_ids:
+            errors.append(f"duplicate track id {track_id!r}")
+        track_ids.add(track_id)
+        kind = track.get("kind")
+        if kind not in TRACK_KINDS:
+            errors.append(
+                f"track {track_id!r} has invalid kind {kind!r} "
+                f"(expected one of {list(TRACK_KINDS)})"
+            )
+        else:
+            kind_by_track[track_id] = kind
+
+    clips = data.get("clips")
+    if not isinstance(clips, list):
+        errors.append("project document field 'clips' must be a list")
+        clips = []
+    clip_ids: set[str] = set()
+    placed: dict[str, list[dict[str, Any]]] = {}
+    for clip in clips:
+        if not isinstance(clip, dict):
+            errors.append("clip entry is not a JSON object")
+            continue
+        clip_id = clip.get("id")
+        if not isinstance(clip_id, str) or not clip_id:
+            errors.append("clip entry has no usable 'id'")
+            continue
+        if clip_id in clip_ids:
+            errors.append(f"duplicate clip id {clip_id!r}")
+        clip_ids.add(clip_id)
+        path = clip.get("path")
+        if not isinstance(path, str) or not path:
+            errors.append(f"clip {clip_id!r} has no usable 'path'")
+        track_id = clip.get("track")
+        if not isinstance(track_id, str) or not track_id:
+            errors.append(f"clip {clip_id!r} has no usable 'track'")
+            continue
+        if track_id not in track_ids:
+            errors.append(
+                f"clip {clip_id!r} references unknown track {track_id!r}"
+            )
+            continue
+        start = clip.get("start_frame")
+        start_ok = (
+            isinstance(start, int) and not isinstance(start, bool) and start >= 0
+        )
+        if not start_ok:
+            errors.append(
+                f"clip {clip_id!r} has invalid start_frame {start!r} "
+                f"(expected an integer >= 0)"
+            )
+        source_in = clip.get("source_in_frame")
+        if source_in is not None and (
+            not isinstance(source_in, int)
+            or isinstance(source_in, bool)
+            or source_in < 0
+        ):
+            errors.append(
+                f"clip {clip_id!r} has invalid source_in_frame {source_in!r} "
+                f"(expected an integer >= 0 or null)"
+            )
+            source_in = None
+        source_out = clip.get("source_out_frame")
+        source_out_ok = True
+        if source_out is not None:
+            if not isinstance(source_out, int) or isinstance(source_out, bool):
+                errors.append(
+                    f"clip {clip_id!r} has invalid source_out_frame "
+                    f"{source_out!r} (expected an integer or null)"
+                )
+                source_out_ok = False
+            elif source_out <= (source_in or 0):
+                errors.append(
+                    f"clip {clip_id!r}: source_out_frame {source_out} must be "
+                    f"greater than source_in_frame {source_in or 0}"
+                )
+                source_out_ok = False
+        volume = clip.get("volume")
+        if (
+            not isinstance(volume, (int, float))
+            or isinstance(volume, bool)
+            or volume < 0
+        ):
+            errors.append(
+                f"clip {clip_id!r} has invalid volume {volume!r} "
+                f"(expected a number >= 0)"
+            )
+        kind = kind_by_track.get(track_id)
+        has_video = (
+            clip.get("width") is not None or clip.get("video_codec") is not None
+        )
+        has_audio = clip.get("audio_codec") is not None
+        if kind == "video" and not has_video:
+            errors.append(
+                f"clip {clip_id!r} is on video track {track_id!r} but has no "
+                f"video stream"
+            )
+        if kind == "audio" and not has_audio:
+            errors.append(
+                f"clip {clip_id!r} is on audio track {track_id!r} but has no "
+                f"audio stream"
+            )
+        length = clip_length_frames(clip)
+        if length is None:
+            warnings.append(
+                f"clip {clip_id!r}: duration unknown; overlap checks involving "
+                f"it are skipped"
+            )
+        elif start_ok and source_out_ok:
+            placed.setdefault(track_id, []).append(
+                {"id": clip_id, "start": start, "length": length}
+            )
+
+    for track_id, entries in placed.items():
+        entries.sort(key=lambda entry: entry["start"])
+        for index, entry in enumerate(entries):
+            entry_end = entry["start"] + entry["length"]
+            for other in entries[index + 1:]:
+                if other["start"] >= entry_end:
+                    break  # sorted by start: later clips cannot overlap this one
+                errors.append(
+                    f"clips {entry['id']!r} and {other['id']!r} overlap on "
+                    f"track {track_id!r}: [{entry['start']}, {entry_end}) "
+                    f"intersects [{other['start']}, "
+                    f"{other['start'] + other['length']})"
+                )
+
+    builds = data.get("builds")
+    if not isinstance(builds, list):
+        errors.append("project document field 'builds' must be a list")
+    else:
+        build_ids: set[str] = set()
+        for build in builds:
+            if not isinstance(build, dict):
+                errors.append("build entry is not a JSON object")
+                continue
+            build_id = build.get("id")
+            if not isinstance(build_id, str) or not build_id:
+                errors.append("build entry has no usable 'id'")
+                continue
+            if build_id in build_ids:
+                errors.append(f"duplicate build id {build_id!r}")
+            build_ids.add(build_id)
+            if not isinstance(build.get("clip_ids"), list):
+                errors.append(f"build {build_id!r} has no 'clip_ids' list")
+
+    counters = data.get("id_counters")
+    if not isinstance(counters, dict):
+        errors.append("project document has no 'id_counters' object")
+    else:
+        for key in ("clip", "track", "build"):
+            value = counters.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                errors.append(
+                    f"id_counters.{key} is invalid: {value!r} "
+                    f"(expected an integer >= 0)"
+                )
+
+    if check_media:
+        for clip in clips:
+            if not isinstance(clip, dict):
+                continue
+            clip_id = clip.get("id")
+            path = clip.get("path")
+            if not isinstance(clip_id, str) or not isinstance(path, str) or not path:
+                continue
+            try:
+                project.resolve_chain_input(path)
+            except project.PathSafetyError as exc:
+                errors.append(f"clip {clip_id} ({path}): {exc}")
+    return (errors, warnings)
 
 
 # ---------------------------------------------------------------------------
@@ -177,11 +590,75 @@ def _next_id(items: list[dict[str, Any]], prefix: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _migrate_v1(data: dict[str, Any], *, expected_name: str) -> dict[str, Any]:
+    """Convert a v1 document (flat clip list) into the v2 track format.
+
+    Placement follows D-022: every clip lands on the default video track,
+    back to back, using its probed duration converted to frames. Clips whose
+    duration is unknown cannot be converted and are placed at the running
+    cursor without advancing it (the deep validator warns about them).
+    """
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        raise TimelineError("project document has no valid name")
+    if name != expected_name:
+        raise TimelineError(
+            f"project document name {name!r} does not match the file "
+            f"{expected_name!r}"
+        )
+    clips = data.get("clips")
+    if not isinstance(clips, list):
+        raise TimelineError("project document field 'clips' must be a list")
+    builds = data.get("builds", [])
+    if not isinstance(builds, list):
+        raise TimelineError("project document field 'builds' must be a list")
+
+    tracks = _default_tracks()
+    cursor = 0
+    next_clip_num = _max_id_suffix(clips, "clip")
+    migrated_clips: list[dict[str, Any]] = []
+    for clip in clips:
+        if not isinstance(clip, dict):
+            raise TimelineError("clip entry is not a JSON object")
+        clip_id = clip.get("id")
+        if not isinstance(clip_id, str) or not clip_id:
+            next_clip_num += 1
+            clip["id"] = f"clip_{next_clip_num}"
+        clip.setdefault("track", "track_1")
+        clip.setdefault("start_frame", cursor)
+        clip.setdefault("source_in_frame", 0)
+        clip.setdefault("source_out_frame", None)
+        clip.setdefault("volume", 1.0)
+        length = clip_length_frames(clip)
+        if length is not None:
+            cursor += length
+        migrated_clips.append(clip)
+
+    return {
+        "version": TIMELINE_FORMAT_VERSION,
+        "name": name,
+        "fps": _DEFAULT_FPS,
+        "created_at": data.get("created_at") or _now(),
+        "updated_at": data.get("updated_at") or _now(),
+        "tracks": tracks,
+        "clips": migrated_clips,
+        "builds": builds,
+        "id_counters": {
+            "clip": _max_id_suffix(migrated_clips, "clip"),
+            "track": _max_id_suffix(tracks, "track"),
+            "build": _max_id_suffix(builds, "build"),
+        },
+    }
+
+
 def load_project(name: str) -> dict[str, Any]:
     """Load and validate ``projects/<name>.json``.
 
-    Raises TimelineError when the project does not exist or the document is
-    unreadable/corrupt; a corrupt document is never silently replaced.
+    v1 documents are migrated to the v2 track format automatically and the
+    migrated document is written back (without bumping ``updated_at``, so the
+    migration is not mistaken for an edit). Raises TimelineError when the
+    project does not exist or the document is unreadable/corrupt; a corrupt
+    document is never silently replaced.
     """
     path = project_path(name)
     if not path.is_file():
@@ -193,18 +670,15 @@ def load_project(name: str) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise TimelineError(f"project {name!r} is unreadable or corrupt: {exc}") from exc
+    if isinstance(data, dict) and data.get("version") == 1:
+        data = _migrate_v1(data, expected_name=validate_project_name(name))
+        _atomic_write(data)
     _validate_document(data, expected_name=validate_project_name(name))
     return data
 
 
-def save_project(data: dict[str, Any]) -> None:
-    """Persist *data* atomically and bump ``updated_at``.
-
-    Writes to a temp file in the same directory and then ``os.replace``s it
-    over the target, so a crash mid-write can never leave a half-written
-    project document (durability rule from D-018).
-    """
-    data["updated_at"] = _now()
+def _atomic_write(data: dict[str, Any]) -> None:
+    """Write *data* to ``projects/<name>.json`` atomically (D-018)."""
     path = project_path(data["name"])
     directory = ensure_projects_dir()
     fd, tmp_name = tempfile.mkstemp(
@@ -220,76 +694,264 @@ def save_project(data: dict[str, Any]) -> None:
         raise
 
 
+def save_project(data: dict[str, Any]) -> None:
+    """Persist *data* atomically and bump ``updated_at``.
+
+    Writes to a temp file in the same directory and then ``os.replace``s it
+    over the target, so a crash mid-write can never leave a half-written
+    project document (durability rule from D-018).
+    """
+    data["updated_at"] = _now()
+    _atomic_write(data)
+
+
+# ---------------------------------------------------------------------------
+# tracks
+# ---------------------------------------------------------------------------
+
+
+def add_track(name: str, kind: str, label: str | None = None) -> dict[str, Any]:
+    """Add a track of *kind* (``video`` or ``audio``) to project *name*.
+
+    Returns the new track. Ids come from the document's counters and are
+    never reused (D-021), so ``track_3`` and up are safe even after deletions.
+    """
+    name = validate_project_name(name)
+    if kind not in TRACK_KINDS:
+        raise TimelineError(
+            f"track kind must be one of {list(TRACK_KINDS)}, got {kind!r}"
+        )
+    if label is not None:
+        label = str(label).strip() or None
+    with _lock:
+        data = load_project(name)
+        track = {
+            "id": _allocate_id(data, "track", "tracks"),
+            "kind": kind,
+            "label": label,
+        }
+        data["tracks"].append(track)
+        save_project(data)
+    return track
+
+
 # ---------------------------------------------------------------------------
 # clips
 # ---------------------------------------------------------------------------
 
 
-def _clip_from_probe(path: Path, label: str | None) -> dict[str, Any]:
-    """Probe *path* and build the stored clip snapshot.
+def add_clip(
+    name: str,
+    raw_path: str,
+    *,
+    label: str | None = None,
+    track: str | None = None,
+    start_frame: int | None = None,
+    source_in_frame: int | None = None,
+    source_out_frame: int | None = None,
+    volume: float | None = None,
+) -> dict[str, Any]:
+    """Add a clip referencing *raw_path* to project *name* and return it.
 
-    Exactly one video stream is required (audio-only files cannot be part of
-    a video timeline). The probe snapshot records what the clip looked like
-    when added; builds re-probe the file to detect changes.
-    """
-    try:
-        summary = probe_mod.probe_media(path)
-    except probe_mod.ProbeFormatError as exc:
-        raise TimelineError(str(exc)) from exc
-    except runner.FFmpegError as exc:
-        raise TimelineError(runner.error_message(exc)) from exc
-    video = summary["video"]
-    if len(video) != 1:
-        raise TimelineError(
-            f"{project.rel_of(path)} must have exactly one video stream, "
-            f"found {len(video)} (audio-only files cannot be timeline clips)"
-        )
-    first = video[0]
-    audio = summary["audio"][0] if summary["audio"] else None
-    return {
-        "label": label,
-        "path": project.rel_of(path),
-        "width": first["width"],
-        "height": first["height"],
-        "fps": first["fps"],
-        "video_codec": first["codec"],
-        "pix_fmt": first["pix_fmt"],
-        "audio_codec": audio["codec"] if audio else None,
-        "audio_channels": audio["channels"] if audio else None,
-        "audio_sample_rate_hz": audio["sample_rate_hz"] if audio else None,
-        "duration_seconds": summary["format"].get("duration_seconds"),
-    }
-
-
-def add_clip(name: str, raw_path: str, *, label: str | None = None) -> dict[str, Any]:
-    """Append a clip referencing *raw_path* to project *name* and return it.
+    Placement (M5.2, D-022): *track* selects the target track — an explicit
+    id must exist, otherwise the first video track is used (audio-only media
+    must name an audio track). *start_frame* defaults to the first free frame
+    on the target track; *source_in_frame*/*source_out_frame* trim the source
+    (out defaults to the end); *volume* is the clip's playback volume.
 
     The path resolves through ``project.resolve_chain_input`` (D-020), so
     footage, resources, and earlier renders under ``output/`` are all valid
-    clips. Adding the same file twice is allowed (a clip list is a sequence,
-    not a set). The project must exist; creation is a separate step so a
-    typo in the name never creates a stray project.
+    clips. Adding the same file twice is allowed (a track is a sequence, not
+    a set). The project must exist; creation is a separate step so a typo in
+    the name never creates a stray project.
     """
     name = validate_project_name(name)
     if label is not None:
         label = str(label).strip() or None
+    start_frame = _check_optional_frame(start_frame, "start_frame")
+    source_in_frame = _check_optional_frame(source_in_frame, "source_in_frame")
+    source_out_frame = _check_optional_frame(source_out_frame, "source_out_frame")
+    if volume is not None:
+        try:
+            volume = float(volume)
+        except (TypeError, ValueError):
+            raise TimelineError(f"volume must be a number, got {volume!r}") from None
+        if volume < 0:
+            raise TimelineError(f"volume must be >= 0, got {volume!r}")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise TimelineError("path must be a non-empty string")
     try:
         resolved = project.resolve_chain_input(raw_path)
     except project.PathSafetyError as exc:
         raise TimelineError(str(exc)) from exc
-    clip = _clip_from_probe(resolved, label)
     with _lock:
         data = load_project(name)
-        clip["id"] = _next_id(data["clips"], "clip")
-        clip["added_at"] = _now()
+        if track is not None:
+            if not isinstance(track, str) or not track:
+                raise TimelineError("track must be a non-empty string when given")
+            target = find_track(data, track)
+            if target is None:
+                raise TimelineError(
+                    f"unknown track {track!r} (see get_timeline_project)"
+                )
+        else:
+            target = _first_track_of_kind(data, "video")
+            if target is None:
+                raise TimelineError(
+                    "project has no video track; add one with add_timeline_track"
+                )
+        track_id = target["id"]
+        try:
+            summary = probe_mod.probe_media(resolved)
+        except probe_mod.ProbeFormatError as exc:
+            raise TimelineError(str(exc)) from exc
+        except runner.FFmpegError as exc:
+            raise TimelineError(runner.error_message(exc)) from exc
+        video = summary["video"]
+        audio = summary["audio"]
+        rel = project.rel_of(resolved)
+        if target["kind"] == "video":
+            if len(video) != 1:
+                hint = ""
+                if not video and audio:
+                    hint = (
+                        " (audio-only media: add it to an audio track, "
+                        "e.g. track='track_2')"
+                    )
+                raise TimelineError(
+                    f"{rel} must have exactly one video stream, "
+                    f"found {len(video)}{hint}"
+                )
+        elif not audio:
+            raise TimelineError(
+                f"{rel} has no audio stream; audio track {track_id!r} requires "
+                f"at least one audio stream"
+            )
+        first = video[0] if video else None
+        first_audio = audio[0] if audio else None
+        clip = {
+            "id": _allocate_id(data, "clip", "clips"),
+            "track": track_id,
+            "start_frame": start_frame,
+            "source_in_frame": source_in_frame if source_in_frame is not None else 0,
+            "source_out_frame": source_out_frame,
+            "volume": volume if volume is not None else 1.0,
+            "label": label,
+            "path": rel,
+            "width": first["width"] if first else None,
+            "height": first["height"] if first else None,
+            "fps": first["fps"] if first else None,
+            "video_codec": first["codec"] if first else None,
+            "pix_fmt": first["pix_fmt"] if first else None,
+            "audio_codec": first_audio["codec"] if first_audio else None,
+            "audio_channels": first_audio["channels"] if first_audio else None,
+            "audio_sample_rate_hz": first_audio["sample_rate_hz"]
+            if first_audio
+            else None,
+            "duration_seconds": summary["format"].get("duration_seconds"),
+            "added_at": _now(),
+        }
+        if clip["start_frame"] is None:
+            end = _track_end_frame(data, track_id)
+            if end is None:
+                raise TimelineError(
+                    f"cannot compute a default start_frame: a clip on track "
+                    f"{track_id!r} has an unknown duration; pass start_frame "
+                    f"explicitly"
+                )
+            clip["start_frame"] = end
+        _validate_clip_placement(data, clip)
         data["clips"].append(clip)
+        save_project(data)
+    return clip
+
+
+def update_clip(
+    name: str,
+    clip_id: str,
+    *,
+    track: str | None = None,
+    start_frame: int | None = None,
+    source_in_frame: int | None = None,
+    source_out_frame: int | None = None,
+    volume: float | None = None,
+    label: str | None = None,
+) -> dict[str, Any]:
+    """Apply placement changes to clip *clip_id* and return the updated clip.
+
+    Every parameter is optional; ``None`` means "leave unchanged" (pass an
+    empty string for *label* to clear it). The candidate placement is
+    validated before anything is written, so a move that would overlap
+    another clip or break track compatibility leaves the document untouched
+    (atomic updates, D-022).
+    """
+    name = validate_project_name(name)
+    changes: dict[str, Any] = {}
+    if track is not None:
+        if not isinstance(track, str) or not track:
+            raise TimelineError("track must be a non-empty string when given")
+        changes["track"] = track
+    if start_frame is not None:
+        changes["start_frame"] = _check_optional_frame(start_frame, "start_frame")
+    if source_in_frame is not None:
+        changes["source_in_frame"] = _check_optional_frame(
+            source_in_frame, "source_in_frame"
+        )
+    if source_out_frame is not None:
+        changes["source_out_frame"] = _check_optional_frame(
+            source_out_frame, "source_out_frame"
+        )
+    if volume is not None:
+        try:
+            volume = float(volume)
+        except (TypeError, ValueError):
+            raise TimelineError(f"volume must be a number, got {volume!r}") from None
+        if volume < 0:
+            raise TimelineError(f"volume must be >= 0, got {volume!r}")
+        changes["volume"] = volume
+    if label is not None:
+        changes["label"] = str(label).strip() or None
+    with _lock:
+        data = load_project(name)
+        clip = find_clip(data, clip_id)
+        if clip is None:
+            raise TimelineError(
+                f"clip {clip_id!r} is not in timeline project {name!r}"
+            )
+        if track is not None:
+            if find_track(data, track) is None:
+                raise TimelineError(
+                    f"unknown track {track!r} (see get_timeline_project)"
+                )
+        candidate = {**clip, **changes}
+        _validate_clip_placement(data, candidate, exclude_id=clip_id)
+        clip.update(changes)
+        save_project(data)
+    return clip
+
+
+def remove_clip(name: str, clip_id: str) -> dict[str, Any]:
+    """Remove clip *clip_id* from project *name* and return it.
+
+    The id is retired, never reused (D-021). Removing a clip does not touch
+    media files or earlier builds (advisory principle, D-019).
+    """
+    name = validate_project_name(name)
+    with _lock:
+        data = load_project(name)
+        clip = find_clip(data, clip_id)
+        if clip is None:
+            raise TimelineError(
+                f"clip {clip_id!r} is not in timeline project {name!r}"
+            )
+        data["clips"].remove(clip)
         save_project(data)
     return clip
 
 
 def find_clip(data: dict[str, Any], clip_id: str) -> dict[str, Any] | None:
     """Return the clip with *clip_id* from a loaded project document, else None."""
-    for clip in data["clips"]:
+    for clip in data.get("clips") or []:
         if clip.get("id") == clip_id:
             return clip
     return None
@@ -319,7 +981,7 @@ def record_build(
     with _lock:
         data = load_project(name)
         build = {
-            "id": _next_id(data["builds"], "build"),
+            "id": _allocate_id(data, "build", "builds"),
             "output": project.rel_of(out_path),
             "clip_ids": list(clip_ids),
             "method": method,
@@ -361,7 +1023,8 @@ def list_projects() -> list[dict[str, Any]]:
 
     Tolerant by design: a corrupt or unreadable document is reported as
     ``{name, error}`` instead of breaking the whole listing, so one bad file
-    can never hide the others (advisory principle, D-019).
+    can never hide the others (advisory principle, D-019). v1 documents are
+    migrated to v2 as a side effect of loading (D-022).
     """
     directory = _projects_dir()
     if not directory.is_dir():

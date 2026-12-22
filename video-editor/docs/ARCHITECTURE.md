@@ -16,7 +16,8 @@ FFmpeg is the engine; the server is a safety layer around it.
                                        │  tools/  inspection · editing ·  │
                                        │          effects · outputs       │
                                        │          captions · compose      │
-                                       │          analysis                │
+                                        │          analysis · registry ·   │
+                                        │          timeline               │
                                        │  project.py  path containment    │
                                        │  config.py   ffmpeg discovery    │
                                        │  media/    ffmpeg · probe ·      │
@@ -45,8 +46,8 @@ src/video_editor/
 ├── project.py         # project root, path resolution + containment rules
 ├── asset_registry.py  # persistent provenance registry (.registry/assets.json):
 │                      # atomic writes, lock, lineage, live status (D-018)
-├── timeline.py        # timeline project documents under projects/: clips,
-│                      # builds, probe snapshots (D-020..D-023)
+├── timeline.py        # timeline project documents under projects/: tracks,
+│                      # placed clips, builds, probe snapshots (D-020..D-022)
 ├── config.py          # ffmpeg/ffprobe executable discovery (env → PATH)
 ├── media/
 │   ├── __init__.py
@@ -71,8 +72,8 @@ src/video_editor/
     ├── analysis.py    # analyze_audio
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)
-    └── timeline.py    # create/add/build/list/get/delete timeline projects
-                       # (M5.1, D-020..D-023)
+    └── timeline.py    # create/add/update/remove/add_track/build/list/get/
+                       # delete timeline projects (M5.1..M5.2, D-020..D-022)
 ```
 
 Deviation from the original plan (recorded in DECISIONS.md D-010/D-012):

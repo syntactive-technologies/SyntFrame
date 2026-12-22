@@ -68,7 +68,7 @@ video-editor/
 
 ## Tools
 
-**32 tools** are implemented (full specs in `docs/MCP_TOOLS.md`), registered
+**35 tools** are implemented (full specs in `docs/MCP_TOOLS.md`), registered
 in module order: inspection → editing → effects → outputs → captions →
 compose → analysis → registry → timeline.
 
@@ -100,11 +100,14 @@ compose → analysis → registry → timeline.
 | `list_assets` | List registry entries, optionally filtered by kind/status |
 | `get_asset_info` | Registry entry for one asset, with live status |
 | `get_asset_history` | Walk an asset's lineage chain transitively |
-| `create_timeline_project` | Start an empty timeline project under `projects/` |
-| `add_timeline_clip` | Append a clip (footage, resource, or render) to a project |
-| `build_timeline` | Render selected clips in order into `output/` |
+| `create_timeline_project` | Start a timeline project under `projects/` (video + audio tracks) |
+| `add_timeline_clip` | Place a clip (footage, resource, or render) on a track at a frame range |
+| `update_timeline_clip` | Edit a clip's placement; validated before anything is written |
+| `remove_timeline_clip` | Remove a clip; its id is retired, never reused |
+| `add_timeline_track` | Add another video or audio track |
+| `build_timeline` | Validate the project, then render selected clips into `output/` |
 | `list_timeline_projects` | List timeline projects with clip/build counts |
-| `get_timeline_project` | Full timeline project document (clips, builds) |
+| `get_timeline_project` | Full timeline project document (tracks, clips, builds) |
 | `delete_timeline_project` | Delete a project plan; its renders are kept |
 
 ## Status

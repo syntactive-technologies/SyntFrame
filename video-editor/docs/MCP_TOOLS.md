@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 32 tools are **implemented** and registered by `create_server()`
+All 35 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -10,7 +10,8 @@ All 32 tools are **implemented** and registered by `create_server()`
 (M4 output), `add_captions` (captions), `compose_media` (composition), and
 `analyze_audio` (analysis), `register_asset`, `list_assets`, `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
-`add_timeline_clip`, `build_timeline`, `list_timeline_projects`,
+`add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
+`add_timeline_track`, `build_timeline`, `list_timeline_projects`,
 `get_timeline_project`, `delete_timeline_project` (timeline). The server
 identifies itself as **`video-editor` v0.1.0**.
 
@@ -556,52 +557,138 @@ not registered appear as stubs with `registered: false`.
 
 ## Timeline
 
-Timeline projects (M5.1, D-021) are persistent clip sequences stored as JSON
-under `projects/<name>.json`. Clips store a path reference plus a probe
-snapshot; media files are never moved or copied. Builds render selected clips
-into `output/` and record a build entry in the project; renders are never
-overwritten (D-003). Timeline errors surface as tool errors (D-004).
+Timeline projects (M5.1..M5.2, D-020..D-022) are persistent clip sequences
+stored as JSON under `projects/<name>.json`. A project has tracks — new
+projects start with `track_1` (video) and `track_2` (audio) — and clips are
+placed on a track at a frame range. Clips store a path reference, a
+placement, and a probe snapshot; media files are never moved or copied.
+Builds validate the document first, render selected clips into `output/`,
+and record a build entry in the project; renders are never overwritten
+(D-003). Timeline errors surface as tool errors (D-004).
 
 ### `create_timeline_project`
 
-Start an empty timeline project under `projects/`.
+Start a timeline project under `projects/` (a JSON plan, not a copy of the
+media). New projects start with two default tracks: `track_1` (video) and
+`track_2` (audio). Fails if the project already exists — existing projects
+are never overwritten.
 
 | Param | Type | Notes |
 | --- | --- | --- |
 | `name` | string | Project name; the plan is stored at `projects/<name>.json`. Fails if the project already exists. |
 
-**Returns:** `{project, created_at, project_file}` — `project_file` is the
-project-relative POSIX path of the plan.
+**Returns:** `{project, created_at, project_file, tracks}` — `project_file`
+is the project-relative POSIX path of the plan; `tracks` are the default
+tracks.
 
 **Errors:** project already exists; invalid name.
 
 ### `add_timeline_clip`
 
-Append a clip to a timeline project. The path may be footage, a resource, or a
-previous render under `output/` (D-020) and must contain exactly one video
-stream. The file is referenced, not copied; the same file may be added twice.
+Place a clip in a timeline project. The path may be footage, a resource, or a
+previous render under `output/` (D-020). The file is referenced, not copied;
+the same file may be added twice (a track is a sequence, not a set).
+Placement (D-022): `track` picks the target track (default: the first video
+track); `start_frame` defaults to the first free frame on that track;
+`source_in_frame`/`source_out_frame` trim the source (out defaults to the
+end); `volume` is playback volume (default 1.0). Clips on a video track must
+contain exactly one video stream; audio-only media belongs on an audio track
+(e.g. `track='track_2'`). Overlapping placements on the same track are
+rejected; placement is validated before anything is written.
 
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `name` | string | *(required)* | Project name. |
 | `path` | string | *(required)* | Clip media path (footage, resource, or output render). |
 | `label` | string | *(none)* | Optional human-readable label. |
+| `track` | string | *(first video track)* | Target track id; must exist. |
+| `start_frame` | integer | *(first free frame on the track)* | Placement start on the track. |
+| `source_in_frame` | integer | *(0)* | Start of the source segment to use. |
+| `source_out_frame` | integer | *(end of source)* | End of the source segment to use. |
+| `volume` | number | *(1.0)* | Playback volume. |
 
 **Returns:** `{project, clip, clip_count}` — `clip` is the stored clip record
-with an id, the path, and a probe snapshot.
+with an id, the path, placement, and a probe snapshot.
 
-**Errors:** project not found; path-safety violations; file not found; not
-exactly one video stream.
+**Errors:** project not found; path-safety violations; file not found;
+unknown track; project has no video track; video track requires exactly one
+video stream (audio-only media: use an audio track); audio track requires at
+least one audio stream; invalid frame range; overlapping placement; cannot
+compute a default `start_frame` (pass it explicitly when a clip's duration
+is unknown).
+
+### `update_timeline_clip`
+
+Change the placement of a clip. Every parameter is optional; omitted
+parameters are left unchanged. `track` moves the clip to another track (video
+clips need a video track, audio clips an audio track); `start_frame`,
+`source_in_frame`, `source_out_frame`, and `volume` adjust placement and
+playback; an empty `label` clears the label. The candidate placement is
+validated before anything is written, so a change that would overlap another
+clip or break track compatibility fails and leaves the document untouched
+(D-022).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Project name. |
+| `clip_id` | string | Clip to update (e.g. `clip_1`). |
+| `track` | string | New track id; must exist and match the clip's media type. |
+| `start_frame` | integer | New placement start on the track. |
+| `source_in_frame` | integer | New start of the source segment. |
+| `source_out_frame` | integer | New end of the source segment. |
+| `volume` | number | New playback volume. |
+| `label` | string | New label; an empty string clears it. |
+
+**Returns:** `{project, clip, clip_count}` — the updated clip record.
+
+**Errors:** project not found; unknown clip id; validation failure (document
+unchanged).
+
+### `remove_timeline_clip`
+
+Remove a clip from a timeline project. The clip id is retired and never reused
+(D-021); media files and earlier builds are untouched (D-019).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Project name. |
+| `clip_id` | string | Clip to remove. |
+
+**Returns:** `{project, clip_id, removed, clip, clip_count}` — the removed
+clip record.
+
+**Errors:** project not found; unknown clip id.
+
+### `add_timeline_track`
+
+Add a track to a timeline project. `kind` is `video` or `audio`. New projects
+already have `track_1` (video) and `track_2` (audio); add more when parallel
+layers are needed. Track ids are never reused (D-021).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Project name. |
+| `kind` | string | `video` or `audio`. |
+| `label` | string | Optional human-readable label. |
+
+**Returns:** `{project, track, track_count}` — the new track record.
+
+**Errors:** project not found; invalid kind.
 
 ### `build_timeline`
 
 Render the clips listed in `clip_ids`, in the given order, into `output/` and
-record a build entry in the project. Uses the same join strategy as
-`concatenate_videos` (D-013): stream copy when every clip is
+record a build entry in the project. The document is validated first (D-022):
+placement errors (overlaps, unknown tracks, bad frame ranges) refuse the build
+with a structured error list before FFmpeg is invoked; validation warnings are
+advisory and appear as `validation_warnings` in the result. Uses the same join
+strategy as `concatenate_videos` (D-013): stream copy when every clip is
 codec/resolution/fps compatible, otherwise a normalizing re-encode with silent
-audio added to clips that have none. Each clip is re-probed at build time (the
-stored snapshot is a hint, the file on disk is the truth), so a clip whose file
-changed or disappeared fails with a clear message.
+audio added to clips that have none. Each selected clip is re-probed at build
+time (the stored snapshot is a hint, the file on disk is the truth), so a clip
+whose file changed or disappeared fails with a clear message; media existence
+is not part of the validation pre-gate, so clips not being built never block
+the render.
 
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -611,12 +698,13 @@ changed or disappeared fails with a clear message.
 
 **Returns:** the shared render result (see Conventions) plus `project`,
 `method` (`"copy"` or `"reencode"`), `clip_ids`, `clips` (per-clip summaries),
-and `build_id`. If the render succeeds but recording the build entry fails,
-`build_warning` is set instead (advisory principle, D-019).
+`validation_warnings` (when validation produced warnings), and `build_id`. If
+the render succeeds but recording the build entry fails, `build_warning` is set
+instead (advisory principle, D-019).
 
-**Errors:** project not found; empty `clip_ids`; unknown clip id; clip file
-missing or with multiple video streams; output name invalid or already exists;
-FFmpeg failure.
+**Errors:** project not found; empty `clip_ids`; document validation failure
+(structured error list); unknown clip id; clip file missing or with multiple
+video streams; output name invalid or already exists; FFmpeg failure.
 
 ### `list_timeline_projects`
 
@@ -627,8 +715,8 @@ project documents are reported per-entry instead of breaking the listing.
 
 ### `get_timeline_project`
 
-Return the full JSON document of a project: clips (with probe snapshots) and
-build history.
+Return the full JSON document of a project: tracks (D-022), clips with
+placement and probe snapshots, and build history.
 
 | Param | Type | Notes |
 | --- | --- | --- |
