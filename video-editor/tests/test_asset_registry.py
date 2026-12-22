@@ -74,7 +74,7 @@ def clips(project_root: Path) -> dict[str, Path]:
     return made
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(scope="module", autouse=True)
 def fresh_registry():
     """Give this module a private, empty registry — and clean it up after.
 

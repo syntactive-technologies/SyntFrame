@@ -115,7 +115,7 @@ def test_crop_with_rescale(call, clips) -> None:
     assert dims == (320, 240), f"dims={dims}"
 
 
-def test_crop_out_of_bounds(call, clips) -> None:
+def test_crop_out_of_bounds(call, call_error, clips) -> None:
     text = call_error(
         "crop_video",
         {"input": FIXTURE_A_POSIX, "x": 200, "y": 100, "width": 200, "height": 200},
@@ -123,7 +123,7 @@ def test_crop_out_of_bounds(call, clips) -> None:
     assert "does not fit" in text, _first(text)
 
 
-def test_crop_negative_offset(call, clips) -> None:
+def test_crop_negative_offset(call, call_error, clips) -> None:
     text = call_error(
         "crop_video",
         {"input": FIXTURE_A_POSIX, "x": -1, "y": 0, "width": 100, "height": 100},
@@ -131,7 +131,7 @@ def test_crop_negative_offset(call, clips) -> None:
     assert ">= 0" in text, _first(text)
 
 
-def test_crop_fractional_dimension(call, clips) -> None:
+def test_crop_fractional_dimension(call, call_error, clips) -> None:
     text = call_error(
         "crop_video",
         {"input": FIXTURE_A_POSIX, "x": 0, "y": 0, "width": 100.5, "height": 100},
@@ -139,7 +139,7 @@ def test_crop_fractional_dimension(call, clips) -> None:
     assert "whole number" in text, _first(text)
 
 
-def test_crop_missing_input(call) -> None:
+def test_crop_missing_input(call, call_error) -> None:
     text = call_error(
         "crop_video",
         {"input": "input/footage/___nope.mp4", "x": 0, "y": 0, "width": 100, "height": 100},
@@ -147,7 +147,7 @@ def test_crop_missing_input(call) -> None:
     assert "not an existing file" in text, _first(text)
 
 
-def test_crop_refuses_overwrite(call, clips) -> None:
+def test_crop_refuses_overwrite(call, call_error, clips) -> None:
     args = {
         "input": FIXTURE_A_POSIX, "x": 0, "y": 0, "width": 100, "height": 100,
         "output_name": OUT_CROP_OVERWRITE,
@@ -227,21 +227,21 @@ def test_preview_clamps_to_duration(call, clips) -> None:
     ), f"timestamps={payload['timestamps']}"
 
 
-def test_preview_empty_timestamps(call, clips) -> None:
+def test_preview_empty_timestamps(call, call_error, clips) -> None:
     text = call_error(
         "preview_frames", {"input": FIXTURE_A_POSIX, "timestamps": []}
     )
     assert "non-empty" in text, _first(text)
 
 
-def test_preview_negative_timestamp(call, clips) -> None:
+def test_preview_negative_timestamp(call, call_error, clips) -> None:
     text = call_error(
         "preview_frames", {"input": FIXTURE_A_POSIX, "timestamps": [-1.0]}
     )
     assert ">= 0" in text, _first(text)
 
 
-def test_preview_zero_columns(call, clips) -> None:
+def test_preview_zero_columns(call, call_error, clips) -> None:
     text = call_error(
         "preview_frames",
         {"input": FIXTURE_A_POSIX, "timestamps": [0.5], "columns": 0},
@@ -249,7 +249,7 @@ def test_preview_zero_columns(call, clips) -> None:
     assert ">= 1" in text, _first(text)
 
 
-def test_preview_missing_input(call) -> None:
+def test_preview_missing_input(call, call_error) -> None:
     text = call_error(
         "preview_frames",
         {"input": "input/footage/___nope.mp4", "timestamps": [0.5]},

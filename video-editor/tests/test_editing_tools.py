@@ -157,7 +157,7 @@ def test_trim_explicit_name(call, clips) -> None:
     ), json.dumps(payload)
 
 
-def test_trim_start_negative(call, clips) -> None:
+def test_trim_start_negative(call, call_error, clips) -> None:
     text = call_error(
         "trim_video",
         {"input": FIXTURE_A_POSIX, "start": -1.0, "end": 1.0},
@@ -165,7 +165,7 @@ def test_trim_start_negative(call, clips) -> None:
     assert "start must be >= 0" in text, _first(text)
 
 
-def test_trim_end_not_after_start(call, clips) -> None:
+def test_trim_end_not_after_start(call, call_error, clips) -> None:
     text = call_error(
         "trim_video",
         {"input": FIXTURE_A_POSIX, "start": 1.0, "end": 1.0},
@@ -173,7 +173,7 @@ def test_trim_end_not_after_start(call, clips) -> None:
     assert "end must be greater than start" in text, _first(text)
 
 
-def test_trim_end_beyond_duration(call, clips) -> None:
+def test_trim_end_beyond_duration(call, call_error, clips) -> None:
     text = call_error(
         "trim_video",
         {"input": FIXTURE_A_POSIX, "start": 0.0, "end": 5.0},
@@ -181,7 +181,7 @@ def test_trim_end_beyond_duration(call, clips) -> None:
     assert "beyond the input duration" in text, _first(text)
 
 
-def test_trim_missing_input(call) -> None:
+def test_trim_missing_input(call, call_error) -> None:
     text = call_error(
         "trim_video",
         {"input": "input/footage/no_such_clip.mp4", "start": 0.0, "end": 1.0},
@@ -208,7 +208,7 @@ def test_trim_chains_previous_render(call, trimmed_default) -> None:
     ), json.dumps(payload)
 
 
-def test_trim_output_name_traversal(call, clips) -> None:
+def test_trim_output_name_traversal(call, call_error, clips) -> None:
     text = call_error(
         "trim_video",
         {
@@ -221,7 +221,7 @@ def test_trim_output_name_traversal(call, clips) -> None:
     assert "bare filename" in text, _first(text)
 
 
-def test_trim_refuses_overwrite(call, clips) -> None:
+def test_trim_refuses_overwrite(call, call_error, clips) -> None:
     # Start from a clean slate: test_trim_explicit_name created this output.
     (project.OUTPUT_DIR / OUT_TRIM_EXPLICIT).unlink(missing_ok=True)
     call(
@@ -312,14 +312,14 @@ def test_concat_default_name(call, clips) -> None:
     (project.OUTPUT_DIR / OUT_CONCAT_DEFAULT).unlink(missing_ok=True)
 
 
-def test_concat_single_input(call, clips) -> None:
+def test_concat_single_input(call, call_error, clips) -> None:
     text = call_error(
         "concatenate_videos", {"inputs": [FIXTURE_A_POSIX]}
     )
     assert "at least 2 inputs" in text, _first(text)
 
 
-def test_concat_missing_input(call, clips) -> None:
+def test_concat_missing_input(call, call_error, clips) -> None:
     text = call_error(
         "concatenate_videos",
         {"inputs": [FIXTURE_A_POSIX, "input/footage/no_such_clip.mp4"]},
@@ -327,7 +327,7 @@ def test_concat_missing_input(call, clips) -> None:
     assert "not an existing file" in text, _first(text)
 
 
-def test_concat_output_name_traversal(call, clips) -> None:
+def test_concat_output_name_traversal(call, call_error, clips) -> None:
     text = call_error(
         "concatenate_videos",
         {
@@ -338,7 +338,7 @@ def test_concat_output_name_traversal(call, clips) -> None:
     assert "bare filename" in text, _first(text)
 
 
-def test_concat_refuses_overwrite(call, clips) -> None:
+def test_concat_refuses_overwrite(call, call_error, clips) -> None:
     # Start from a clean slate: test_concat_copy created this output.
     (project.OUTPUT_DIR / OUT_CONCAT_COPY).unlink(missing_ok=True)
     call(
@@ -387,11 +387,11 @@ def test_get_output_info(call, trimmed_default) -> None:
     ), json.dumps(payload["format"])
 
 
-def test_get_output_info_missing(call) -> None:
+def test_get_output_info_missing(call, call_error) -> None:
     text = call_error("get_output_info", {"name": "no_such_file.mp4"})
     assert "not an existing file" in text, _first(text)
 
 
-def test_get_output_info_traversal(call) -> None:
+def test_get_output_info_traversal(call, call_error) -> None:
     text = call_error("get_output_info", {"name": "../secret.mp4"})
     assert "bare filename" in text, _first(text)
