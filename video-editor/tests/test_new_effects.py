@@ -55,6 +55,7 @@ OUT_ECHO_DEFAULT = "___fxn_echo.mp4"
 OUT_ECHO_EXPLICIT = "___fxn_echo_custom.mp4"
 OUT_COMBINE_NEW = "___fxn_combine_new.mp4"
 OUT_COMBINE_GEOM = "___fxn_combine_geom.mp4"
+OUT_COMBINE_CT_ALIAS = "___fxn_combine_ct_alias.mp4"
 OUT_OVERWRITE = "___fxn_overwrite.mp4"
 
 
@@ -677,6 +678,28 @@ def test_combine_new_types(call, clips, tmp_path) -> None:
     # Speed halves the 2 s source to ~1 s; the aecho tail extends the audio
     # by the max delay (~0.8 s), so the container is ~1.8 s.
     assert 1.7 <= _duration(payload) <= 1.9, _duration(payload)
+
+
+def test_combine_color_temperature_alias(call, clips, tmp_path) -> None:
+    # ``color_temperature`` (matching the standalone tool name) is accepted
+    # as an alias for the canonical ``colortemperature`` spec type and
+    # produces the identical filter.
+    payload, argv = _render_with_argv(
+        call,
+        "combine_effects",
+        {
+            "input": FIXTURE_A_POSIX,
+            "effects": [{"type": "color_temperature", "temperature": 3200}],
+            "output_name": OUT_COMBINE_CT_ALIAS,
+        },
+        tmp_path,
+    )
+    assert (
+        payload["output"] == f"output/{OUT_COMBINE_CT_ALIAS}"
+        and payload["output_size_bytes"] > 0
+        and payload["effects_applied"] == ["colortemperature"]
+    ), json.dumps(payload)
+    assert "colortemperature=temperature=3200" in _vf(argv), _vf(argv)
 
 
 def test_combine_geometry_chain(call, clips) -> None:

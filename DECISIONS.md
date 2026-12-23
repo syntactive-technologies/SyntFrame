@@ -460,11 +460,15 @@ Numbered sequentially; superseded decisions are marked, never deleted.
     + AAC 192k; needs an audio track. Returns the four echo parameters.
   - `combine_effects` now accepts all eight as spec types — 14 types total
     (`color`, `fade`, `scale`, `volume`, `blur`, `sharpen`, `speed`,
-    `rotate`, `flip`, `letterbox`, `vignette`, `color_temperature`,
+    `rotate`, `flip`, `letterbox`, `vignette`, `colortemperature`,
     `loudnorm`, `echo`) — with unknown types rejected against the joined
     list; when no video filter applies (e.g. `volume`-only) the video
     stream is copied, and `loudnorm` / `echo` / `volume` raise
     `effects[i] (<kind>) needs an audio stream` on audio-less inputs.
+    Spec types are normalized case-insensitively; alternative spellings
+    map onto their canonical type via `_EFFECT_ALIASES` (e.g.
+    `color_temperature` → `colortemperature`), so `effects_applied` always
+    records the canonical name and both spellings are accepted.
   - Validation messages name the parameter and its bounds
     ("factor must be between 0.1 and 10", "angle must be one of 90, 180,
     270", "temperature must be between 1000 and 40000 kelvin", …); Pydantic

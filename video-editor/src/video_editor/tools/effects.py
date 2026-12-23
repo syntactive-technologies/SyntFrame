@@ -131,6 +131,14 @@ _EFFECT_TYPES: tuple[str, ...] = (
     "colortemperature", "loudnorm", "echo",
 )
 
+# Aliased spec types: alternative spellings that map onto a canonical
+# combine_effects type so clients can use either form (e.g. the standalone
+# tool is ``apply_color_temperature``, so accept ``color_temperature`` as an
+# alias for the canonical ``colortemperature`` spec type).
+_EFFECT_ALIASES: dict[str, str] = {
+    "color_temperature": "colortemperature",
+}
+
 
 def _build_color_filter(spec: dict[str, Any]) -> str:
     brightness = float(spec.get("brightness", 0.0))
@@ -1395,7 +1403,8 @@ def register(server: MCPServer) -> None:
             "letterbox (width and/or height px; adds black bars, never "
             "crops); "
             "vignette (angle in radians, 0 < a <= pi, default pi/5); "
-            "colortemperature (kelvin 1000-40000, default 6500); "
+            "colortemperature (kelvin 1000-40000, default 6500; "
+            "'color_temperature' is accepted as an alias); "
             "loudnorm (audio only); "
             "echo (aecho delays in ms 1-10000 and decays 0-1, audio "
             "only). The result is "
@@ -1437,6 +1446,7 @@ def register(server: MCPServer) -> None:
                     f"effects[{index}] is missing a non-empty 'type' string"
                 )
             kind = kind.strip().lower()
+            kind = _EFFECT_ALIASES.get(kind, kind)
 
             if kind == "color":
                 video_filters.append(_build_color_filter(spec))

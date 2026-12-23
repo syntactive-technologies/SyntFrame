@@ -180,14 +180,20 @@ versioning follows semantic versioning once the first release is cut.
      output_name?)` — `aecho=delays='<in>,<out>':decays='<in>,<out>'`
      (named-option API; delays 1–10000 ms integers, decays (0, 1]);
      `-c:v copy` + AAC 192k; needs an audio track.
-   All eight also work inside `combine_effects` as `speed` / `rotate` /
-   `flip` / `letterbox` / `vignette` / `color_temperature` / `loudnorm` /
-   `echo` spec objects (14 types total); unknown types are rejected with the
-   full list. `combine_effects` stream-copies the video when no video filter
-   applies and raises `effects[i] (<kind>) needs an audio stream` for
-   `loudnorm` / `echo` / `volume` on audio-less inputs. New tests:
-   `tests/test_new_effects.py` — **80/80 passed**; full suite re-run green:
-   **323 passed + 1 skipped**. Server tool count is now 44.
+    All eight also work inside `combine_effects` as `speed` / `rotate` /
+    `flip` / `letterbox` / `vignette` / `colortemperature` / `loudnorm` /
+    `echo` spec objects (14 types total); unknown types are rejected with the
+    full list. `combine_effects` stream-copies the video when no video filter
+    applies and raises `effects[i] (<kind>) needs an audio stream` for
+    `loudnorm` / `echo` / `volume` on audio-less inputs. New tests:
+    `tests/test_new_effects.py` — **80/80 passed**; full suite re-run green:
+    **323 passed + 1 skipped**. Server tool count is now 44.
+ - **`combine_effects` spec-type alias:** `color_temperature` (the spelling
+    matching the standalone `apply_color_temperature` tool) is now accepted
+    as an alias of the canonical `colortemperature` spec type via
+    `_EFFECT_ALIASES`; spec types are normalized case-insensitively and
+    `effects_applied` always records the canonical name, so both spellings
+    produce the identical `colortemperature=temperature=<K>` filter.
 
 ### Verified
 
