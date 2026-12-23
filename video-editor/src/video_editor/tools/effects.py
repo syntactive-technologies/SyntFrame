@@ -1,7 +1,8 @@
 """Effect tools (M4+): extract_thumbnail, preview_frames, apply_color,
 set_volume, fade, scale_video, crop_video, apply_blur, apply_sharpen,
 set_speed, rotate_video, flip_video, letterbox_video, apply_vignette,
-apply_color_temperature, normalize_loudness, add_echo, combine_effects.
+apply_color_temperature, normalize_loudness, add_echo, apply_film_grain,
+apply_tint, apply_gamma, apply_pixelate, reverse_video, combine_effects.
 
 Every tool renders into ``output/`` only and never overwrites an existing file
 (DECISIONS.md D-003); inputs resolve through ``project.resolve_chain_input``
@@ -17,15 +18,21 @@ Render strategy (see DECISIONS.md D-013):
 * ``preview_frames`` extracts one frame per timestamp and tiles them into a
   single contact-sheet PNG via one ``xstack`` filtergraph — also no video
   re-encode (the graph output is capped at one frame);
- * ``apply_color`` (``eq`` filter), ``fade`` (``fade``/``afade`` filters),
-   ``scale_video`` (``scale`` filter), ``apply_blur`` (``gblur`` filter) and
-   ``apply_sharpen`` (``unsharp`` filter), ``set_speed``
-   (``setpts``/``atempo``), ``rotate_video`` (``transpose``),
-   ``flip_video`` (``hflip``/``vflip``), ``letterbox_video`` (``pad``),
-   ``apply_vignette`` (``vignette``) and ``apply_color_temperature``
-   (``colortemperature``) re-encode video through an FFmpeg filtergraph
-   (libx264 CRF 18 + AAC 192k, ``-pix_fmt yuv420p`` for encoder safety)
-   while preserving any audio stream;
+  * ``apply_color`` (``eq`` filter), ``fade`` (``fade``/``afade`` filters),
+    ``scale_video`` (``scale`` filter), ``apply_blur`` (``gblur`` filter) and
+    ``apply_sharpen`` (``unsharp`` filter), ``set_speed``
+    (``setpts``/``atempo``), ``rotate_video`` (``transpose``),
+    ``flip_video`` (``hflip``/``vflip``), ``letterbox_video`` (``pad``),
+    ``apply_vignette`` (``vignette``), ``apply_color_temperature``
+    (``colortemperature``), ``apply_film_grain`` (``noise``),
+    ``apply_tint`` (``colorize``), ``apply_gamma`` (``gamma``) and
+    ``apply_pixelate`` (``scale`` down and back up with the neighbor
+    resampler) re-encode video through an FFmpeg filtergraph
+    (libx264 CRF 18 + AAC 192k, ``-pix_fmt yuv420p`` for encoder safety)
+    while preserving any audio stream;
+  * ``reverse_video`` (``reverse`` filter, plus ``areverse`` when an audio
+    stream is present) re-encodes the clip in one pass — FFmpeg keeps the
+    entire clip in memory, so prefer it for shorter inputs;
  * ``crop_video`` (``crop`` filter plus an optional ``scale`` rescale) joins
    the re-encoding family; the crop box is validated against the probed frame
    size before rendering;
@@ -128,7 +135,8 @@ def _scale_filter(width: int | None, height: int | None) -> str:
 _EFFECT_TYPES: tuple[str, ...] = (
     "color", "fade", "scale", "volume", "blur", "sharpen",
     "speed", "rotate", "flip", "letterbox", "vignette",
-    "colortemperature", "loudnorm", "echo",
+    "colortemperature", "loudnorm", "echo", "grain", "tint", "gamma",
+    "pixelate", "reverse",
 )
 
 # Aliased spec types: alternative spellings that map onto a canonical
@@ -448,6 +456,155 @@ def _build_echo_filter(spec: dict[str, Any]) -> str:
     return (
         f"aecho=delays='{in_delay},{out_delay}'"
         f":decays='{decay:g},{out_decay:g}'"
+    )
+
+
+# noise alls (film grain strength): 1-100; temporal mode (allf=t) re-rolls
+# the grain every frame, allf=u keeps a static grain across frames.
+_GRAIN_MIN = 1.0
+_GRAIN_MAX = 100.0
+
+
+def _check_grain_strength(name: str, value: Any) -> float:
+    try:
+        strength = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, strength)
+    if not _GRAIN_MIN <= strength <= _GRAIN_MAX:
+        raise ToolError(
+            f"{name} must be between {_GRAIN_MIN:g} and {_GRAIN_MAX:g}, "
+            f"got {value}"
+        )
+    return strength
+
+
+def _check_grain_temporal(name: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ToolError(f"{name} must be a boolean, got {value!r}")
+    return value
+
+
+def _build_grain_filter(spec: dict[str, Any]) -> str:
+    strength = _check_grain_strength(
+        "grain.strength", spec.get("strength", 10.0)
+    )
+    temporal = _check_grain_temporal(
+        "grain.temporal", spec.get("temporal", True)
+    )
+    return f"noise=alls={strength:g}:allf={'t' if temporal else 'u'}"
+
+
+# colorize: hue in 0-360 degrees, saturation and lightness in 0-1.
+_TINT_HUE_MAX = 360.0
+
+
+def _check_tint_hue(name: str, value: Any) -> float:
+    try:
+        hue = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, hue)
+    if not 0 <= hue <= _TINT_HUE_MAX:
+        raise ToolError(
+            f"{name} must be between 0 and {_TINT_HUE_MAX:g} degrees, "
+            f"got {value}"
+        )
+    return hue
+
+
+def _check_tint_unit(name: str, value: Any) -> float:
+    try:
+        unit = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, unit)
+    if not 0 <= unit <= 1:
+        raise ToolError(f"{name} must be between 0 and 1, got {value}")
+    return unit
+
+
+def _build_tint_filter(spec: dict[str, Any]) -> str:
+    hue = _check_tint_hue("tint.hue", spec.get("hue", 20.0))
+    saturation = _check_tint_unit(
+        "tint.saturation", spec.get("saturation", 1.0)
+    )
+    lightness = _check_tint_unit(
+        "tint.lightness", spec.get("lightness", 0.5)
+    )
+    return (
+        f"colorize=hue={hue:g}:saturation={saturation:g}:"
+        f"lightness={lightness:g}"
+    )
+
+
+# gamma: per-channel gamma in 0.1-9.99 (the filter's native range); below 1
+# brightens midtones, above 1 darkens them.
+_GAMMA_MIN = 0.1
+_GAMMA_MAX = 9.99
+
+
+def _check_gamma(name: str, value: Any) -> float:
+    try:
+        gamma = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, gamma)
+    if not _GAMMA_MIN <= gamma <= _GAMMA_MAX:
+        raise ToolError(
+            f"{name} must be between {_GAMMA_MIN:g} and {_GAMMA_MAX:g}, "
+            f"got {value}"
+        )
+    return gamma
+
+
+def _build_gamma_filter(spec: dict[str, Any]) -> str:
+    base = _check_gamma("gamma.gamma", spec.get("gamma", 1.0))
+    red = _check_gamma("gamma.red", spec.get("red", base))
+    green = _check_gamma("gamma.green", spec.get("green", base))
+    blue = _check_gamma("gamma.blue", spec.get("blue", base))
+    return f"gamma=red={red:g}:green={green:g}:blue={blue:g}"
+
+
+# pixelate: downscale by an integer factor and upscale back with the
+# neighbor sampler. The factor bounds keep the intermediate frame at a
+# reasonable size (2 for subtle blocks, 64 for strong abstraction).
+_PIXELATE_MIN = 2
+_PIXELATE_MAX = 64
+
+
+def _check_pixelate_factor(name: str, value: Any) -> int:
+    if isinstance(value, bool):
+        raise ToolError(f"{name} must be an integer, got {value!r}")
+    try:
+        factor = int(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be an integer, got {value!r}") from None
+    if factor != value or not _PIXELATE_MIN <= factor <= _PIXELATE_MAX:
+        raise ToolError(
+            f"{name} must be an integer between {_PIXELATE_MIN} and "
+            f"{_PIXELATE_MAX}, got {value!r}"
+        )
+    return factor
+
+
+def _build_pixelate_filter(
+    spec: dict[str, Any], summary: dict[str, Any]
+) -> str:
+    if not summary["video"]:
+        raise ToolError(
+            "pixelate needs a video stream to compute the block size"
+        )
+    factor = _check_pixelate_factor(
+        "pixelate.factor", spec.get("factor", 16)
+    )
+    stream = summary["video"][0]
+    width = max(2, int(stream["width"]) // factor)
+    height = max(2, int(stream["height"]) // factor)
+    return (
+        f"scale={width}:{height}:flags=neighbor,"
+        f"scale={int(stream['width'])}:{int(stream['height'])}:"
+        f"flags=neighbor"
     )
 
 
@@ -1383,6 +1540,249 @@ def register(server: MCPServer) -> None:
         return result
 
     @server.tool(
+        name="apply_film_grain",
+        title="Apply film grain",
+        description=(
+            "Add analog-style film grain to an input video (FFmpeg noise) "
+            "and render into output/. 'strength' is the grain level in "
+            "1-100 (default 10); 'temporal' (default true) re-rolls the "
+            "grain on every frame — set it false for a static grain that "
+            "holds across frames. The video is re-encoded (libx264 CRF 18 "
+            "+ AAC 192k) and any audio stream is preserved. Inputs must "
+            "live under input/footage/ or input/resources/<category>/. "
+            "Output is a bare filename inside output/ (default: <input "
+            "stem>_grain.mp4) and is never overwritten."
+        ),
+    )
+    def apply_film_grain(
+        input: str,
+        strength: float | None = None,
+        temporal: bool = True,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        grain = (
+            10.0
+            if strength is None
+            else _check_grain_strength("strength", strength)
+        )
+        temporal_value = _check_grain_temporal("temporal", temporal)
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "grain")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", _build_grain_filter(
+                {"strength": grain, "temporal": temporal_value}
+            ),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(
+            resolved, out_path, tool="apply_film_grain"
+        )
+        result.update(strength=grain, temporal=temporal_value)
+        return result
+
+    @server.tool(
+        name="apply_tint",
+        title="Apply a color tint",
+        description=(
+            "Apply a color tint to an input video (FFmpeg colorize) and "
+            "render into output/. 'hue' is the tint angle in 0-360 degrees "
+            "(default 20); 'saturation' (default 1) and 'lightness' "
+            "(default 0.5) are in 0-1. Requires an FFmpeg build with the "
+            "colorize filter (5.1 or newer). The video is re-encoded "
+            "(libx264 CRF 18 + AAC 192k) and any audio stream is "
+            "preserved. Inputs must live under input/footage/ or "
+            "input/resources/<category>/. Output is a bare filename inside "
+            "output/ (default: <input stem>_tinted.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def apply_tint(
+        input: str,
+        hue: float | None = None,
+        saturation: float | None = None,
+        lightness: float | None = None,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        hue_value = 20.0 if hue is None else _check_tint_hue("hue", hue)
+        sat_value = (
+            1.0
+            if saturation is None
+            else _check_tint_unit("saturation", saturation)
+        )
+        light_value = (
+            0.5
+            if lightness is None
+            else _check_tint_unit("lightness", lightness)
+        )
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "tinted")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", _build_tint_filter(
+                {
+                    "hue": hue_value,
+                    "saturation": sat_value,
+                    "lightness": light_value,
+                }
+            ),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="apply_tint")
+        result.update(
+            hue=hue_value, saturation=sat_value, lightness=light_value
+        )
+        return result
+
+    @server.tool(
+        name="apply_gamma",
+        title="Adjust gamma",
+        description=(
+            "Adjust the gamma of an input video (FFmpeg gamma) and render "
+            "into output/. 'gamma' is the per-channel gamma in 0.1-9.99 "
+            "(default 1; below 1 brightens midtones, above 1 darkens "
+            "them). 'red', 'green' and 'blue' (each in 0.1-9.99) override "
+            "the channel value and default to 'gamma'. The video is "
+            "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
+            "is preserved. Inputs must live under input/footage/ or "
+            "input/resources/<category>/. Output is a bare filename inside "
+            "output/ (default: <input stem>_gamma.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def apply_gamma(
+        input: str,
+        gamma: float = 1.0,
+        red: float | None = None,
+        green: float | None = None,
+        blue: float | None = None,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        spec = {"gamma": _check_gamma("gamma", gamma)}
+        for channel, value in (
+            ("red", red), ("green", green), ("blue", blue)
+        ):
+            if value is not None:
+                spec[channel] = _check_gamma(channel, value)
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "gamma")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", _build_gamma_filter(spec),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="apply_gamma")
+        base = spec["gamma"]
+        result.update(
+            gamma=base,
+            red=spec.get("red", base),
+            green=spec.get("green", base),
+            blue=spec.get("blue", base),
+        )
+        return result
+
+    @server.tool(
+        name="apply_pixelate",
+        title="Pixelate",
+        description=(
+            "Pixelate an input video and render into output/. 'factor' is "
+            "an integer block size in 2-64 (default 16): the video is "
+            "downscaled by the factor and upscaled back with the neighbor "
+            "resampler. The video is re-encoded (libx264 CRF 18 + AAC "
+            "192k) and any audio stream is preserved. Inputs must live "
+            "under input/footage/ or input/resources/<category>/. Output "
+            "is a bare filename inside output/ (default: <input "
+            "stem>_pixelated.mp4) and is never overwritten."
+        ),
+    )
+    def apply_pixelate(
+        input: str,
+        factor: int = 16,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        factor_value = _check_pixelate_factor("factor", factor)
+        summary = _probe_summary(resolved)
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "pixelated")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", _build_pixelate_filter({"factor": factor_value}, summary),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="apply_pixelate")
+        result["factor"] = factor_value
+        return result
+
+    @server.tool(
+        name="reverse_video",
+        title="Reverse video",
+        description=(
+            "Reverse the playback order of an input video's frames "
+            "(FFmpeg reverse) and render into output/. No parameters. The "
+            "audio track is reversed too (areverse) when the input has "
+            "one. FFmpeg keeps the whole clip in memory, so the effect is "
+            "best suited to shorter inputs. The video is re-encoded "
+            "(libx264 CRF 18 + AAC 192k). Inputs must live under "
+            "input/footage/ or input/resources/<category>/. Output is a "
+            "bare filename inside output/ (default: <input "
+            "stem>_reversed.mp4) and is never overwritten."
+        ),
+    )
+    def reverse_video(
+        input: str,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        summary = _probe_summary(resolved)
+        has_audio = bool(summary["audio"])
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "reversed")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", "reverse",
+            "-map", "0:v:0", "-map", "0:a:0?",
+        ]
+        if has_audio:
+            argv += ["-af", "areverse"]
+        argv += [
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        return _render_result(resolved, out_path, tool="reverse_video")
+
+    @server.tool(
         name="combine_effects",
         title="Combine multiple effects",
         description=(
@@ -1407,7 +1807,16 @@ def register(server: MCPServer) -> None:
             "'color_temperature' is accepted as an alias); "
             "loudnorm (audio only); "
             "echo (aecho delays in ms 1-10000 and decays 0-1, audio "
-            "only). The result is "
+            "only); "
+            "grain (strength 1-100, temporal true/false, default "
+            "strength 10); "
+            "tint (hue 0-360, saturation 0-1, lightness 0-1, defaults "
+            "20/1/0.5); "
+            "gamma (gamma 0.1-9.99, optional red/green/blue overrides, "
+            "default 1); "
+            "pixelate (factor 2-64, default 16); "
+            "reverse (no parameters; also reverses the audio when "
+            "present). The result is "
             "re-encoded once (libx264 CRF 18 + AAC 192k) with any audio "
             "preserved. Inputs must live under input/footage/ or "
             "input/resources/<category>/. "
@@ -1541,6 +1950,20 @@ def register(server: MCPServer) -> None:
                             f"afade=t=out:st={duration - fade_out:.6f}:"
                             f"d={fade_out:.6f}"
                         )
+            elif kind == "grain":
+                video_filters.append(_build_grain_filter(spec))
+            elif kind == "tint":
+                video_filters.append(_build_tint_filter(spec))
+            elif kind == "gamma":
+                video_filters.append(_build_gamma_filter(spec))
+            elif kind == "pixelate":
+                video_filters.append(
+                    _build_pixelate_filter(spec, summary)
+                )
+            elif kind == "reverse":
+                video_filters.append("reverse")
+                if has_audio:
+                    audio_filters.append("areverse")
             else:
                 raise ToolError(
                     f"effects[{index}] has unknown type {kind!r}; supported "

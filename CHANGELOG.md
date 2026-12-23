@@ -190,10 +190,40 @@ versioning follows semantic versioning once the first release is cut.
     **323 passed + 1 skipped**. Server tool count is now 44.
  - **`combine_effects` spec-type alias:** `color_temperature` (the spelling
     matching the standalone `apply_color_temperature` tool) is now accepted
-    as an alias of the canonical `colortemperature` spec type via
-    `_EFFECT_ALIASES`; spec types are normalized case-insensitively and
-    `effects_applied` always records the canonical name, so both spellings
-    produce the identical `colortemperature=temperature=<K>` filter.
+     as an alias of the canonical `colortemperature` spec type via
+     `_EFFECT_ALIASES`; spec types are normalized case-insensitively and
+     `effects_applied` always records the canonical name, so both spellings
+     produce the identical `colortemperature=temperature=<K>` filter.
+ - **Extended effects (D-026):** five more render effects in
+    `src/video_editor/tools/effects.py`, registered between `add_echo`
+    and `combine_effects`:
+    - `apply_film_grain(input, strength?, temporal?, output_name?)` —
+      `noise=alls=<strength>:allf=t|u`; strength 1–100 (default 10),
+      temporal boolean (default true → per-frame animation `t`, else
+      static `u`).
+    - `apply_tint(input, hue?, saturation?, lightness?, output_name?)` —
+      `colorize=hue=<h>:saturation=<s>:lightness=<l>` (hue 0–360 default
+      20, saturation 0–1 default 1, lightness 0–1 default 0.5); requires
+      FFmpeg >= 5.1 for the `colorize` filter.
+    - `apply_gamma(input, gamma?, red?, green?, blue?, output_name?)` —
+      `gamma=red=<r>:green=<g>:blue=<b>`; base gamma 0.1–9.99 (default 1,
+      neutral) with per-channel overrides defaulting to the base.
+    - `apply_pixelate(input, factor?, output_name?)` — factor integer
+      2–64 (default 16); two-stage `scale` downscale to
+      `max(2, dim/factor)` with `flags=neighbor`, then upscale back;
+      requires a video stream.
+    - `reverse_video(input, output_name?)` — `-vf reverse`; when the input
+      has an audio track, `-af areverse` is appended; requires a video
+      stream. The `reverse` filter buffers the whole clip in memory — keep
+      inputs modest.
+     All five also work inside `combine_effects` as `grain` / `tint` /
+     `gamma` / `pixelate` / `reverse` spec objects (19 types total);
+     unknown types are rejected with the full list. `combine_effects`
+     rejects `pixelate` and `reverse` on inputs without a video stream and
+     reverses the audio (`areverse`) for a `reverse` entry when a track is
+     present. New tests: `tests/test_new_effects.py` (extended) — test
+     suite written; verification run pending (user-side sandbox
+     limitation). Server tool count is now 49.
 
 ### Verified
 

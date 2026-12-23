@@ -67,7 +67,9 @@ src/video_editor/
     │                  # apply_blur, apply_sharpen, set_speed, rotate_video,
     │                  # flip_video, letterbox_video, apply_vignette,
     │                  # apply_color_temperature, normalize_loudness,
-    │                  # add_echo, combine_effects (D-025)
+    │                  # add_echo, apply_film_grain, apply_tint, apply_gamma,
+    │                  # apply_pixelate, reverse_video, combine_effects
+    │                  # (D-025, D-026)
     ├── outputs.py     # list_output_files, get_output_info, delete_output,
     │                  # rename_output (M4)
     ├── captions.py    # add_captions (drawtext burn-in)

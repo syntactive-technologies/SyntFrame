@@ -1,13 +1,14 @@
 # MCP Tools Reference
 
-All 44 tools are **implemented** and registered by `create_server()`
+All 49 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
 `apply_color`, `set_volume`, `fade`, `scale_video`, `crop_video`,
 `apply_blur`, `apply_sharpen`, `set_speed`, `rotate_video`, `flip_video`,
 `letterbox_video`, `apply_vignette`, `apply_color_temperature`,
-`normalize_loudness`, `add_echo`, `combine_effects` (effects),
+`normalize_loudness`, `add_echo`, `apply_film_grain`, `apply_tint`,
+`apply_gamma`, `apply_pixelate`, `reverse_video`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`
 (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
@@ -490,6 +491,111 @@ Refuses to overwrite.
 **Errors:** delays out of range; decays out of range; no audio stream; output
 name invalid or already exists; FFmpeg failure.
 
+### `apply_film_grain`
+
+Apply film grain with the `noise` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `strength` | number | Grain strength, `1`–`100` (default `10`). |
+| `temporal` | boolean | Animate the grain per frame (default `true`; `false` keeps a static grain). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_grain.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+emitted as `noise=alls=<strength>:allf=t` (`allf=u` when `temporal` is false).
+Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `strength` and
+`temporal` — the grain parameters applied.
+
+**Errors:** `strength` out of range; `temporal` not a boolean; output name
+invalid or already exists; FFmpeg failure.
+
+### `apply_tint`
+
+Tint the image toward a color with the `colorize` filter (requires FFmpeg
+≥ 5.1).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `hue` | number | Tint hue in degrees, `0`–`360` (default `20`). |
+| `saturation` | number | Tint intensity, `0`–`1` (default `1`). |
+| `lightness` | number | Tint lightness, `0`–`1` (default `0.5`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_tinted.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+emitted as `colorize=hue=<hue>:saturation=<saturation>:lightness=<lightness>`.
+Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `hue`,
+`saturation`, `lightness` — the tint parameters applied.
+
+**Errors:** `hue`, `saturation`, or `lightness` out of range; output name
+invalid or already exists; FFmpeg failure.
+
+### `apply_gamma`
+
+Adjust the gamma with the `gamma` filter, per channel.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `gamma` | number | Base gamma, `0.1`–`9.99` (default `1`, neutral). |
+| `red` | number | Optional; red-channel gamma, `0.1`–`9.99` (defaults to `gamma`). |
+| `green` | number | Optional; green-channel gamma, `0.1`–`9.99` (defaults to `gamma`). |
+| `blue` | number | Optional; blue-channel gamma, `0.1`–`9.99` (defaults to `gamma`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_gamma.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+emitted as `gamma=red=<red>:green=<green>:blue=<blue>`, with each omitted
+channel falling back to the base `gamma`. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `gamma`, `red`,
+`green`, `blue` — always all four, with the channel defaults resolved.
+
+**Errors:** `gamma` or a channel value out of range; output name invalid or
+already exists; FFmpeg failure.
+
+### `apply_pixelate`
+
+Pixelate the image with a two-stage `scale` (neighbor downscale, upscale back).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain a video stream. |
+| `factor` | integer | Pixel size in pixels, `2`–`64` (default `16`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_pixelated.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+emitted as `scale=<w/factor>:<h/factor>:flags=neighbor,scale=<w>:<h>:flags=neighbor`
+(the intermediate size is clamped to at least 2 px). Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `factor` — the
+pixel size applied.
+
+**Errors:** `factor` not an integer or out of range; no video stream; output
+name invalid or already exists; FFmpeg failure.
+
+### `reverse_video`
+
+Play the clip backwards with the `reverse` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain a video stream. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_reversed.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); when the input has an
+audio track it is reversed too (`-af areverse`). FFmpeg's `reverse` filter
+buffers the whole clip in memory, so keep inputs modest. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** no video stream; output name invalid or already exists; FFmpeg
+failure.
+
 ### `combine_effects`
 
 Apply several effects to one input in a single render.
@@ -497,21 +603,23 @@ Apply several effects to one input in a single render.
 | Param | Type | Notes |
 | --- | --- | --- |
 | `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
-| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`), `speed` (`factor 0.1–10`; audio uses an `atempo` chain), `rotate` (`angle` one of `90`/`180`/`270`), `flip` (`horizontal`/`vertical` booleans — at least one true), `letterbox` (`width` and/or `height` px; adds black bars, never crops), `vignette` (`angle` in radians, `0 < a <= pi`, default `pi/5`), `colortemperature` (`temperature` kelvin `1000`–`40000`, default `6500`; `color_temperature` is accepted as an alias), `loudnorm` (audio only), `echo` (`in_delay_ms`/`out_delay_ms` `1`–`10000`, `decay`/`out_decay` `> 0` and `<= 1`; audio only). |
+| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`), `speed` (`factor 0.1–10`; audio uses an `atempo` chain), `rotate` (`angle` one of `90`/`180`/`270`), `flip` (`horizontal`/`vertical` booleans — at least one true), `letterbox` (`width` and/or `height` px; adds black bars, never crops), `vignette` (`angle` in radians, `0 < a <= pi`, default `pi/5`), `colortemperature` (`temperature` kelvin `1000`–`40000`, default `6500`; `color_temperature` is accepted as an alias), `loudnorm` (audio only), `echo` (`in_delay_ms`/`out_delay_ms` `1`–`10000`, `decay`/`out_decay` `> 0` and `<= 1`; audio only), `grain` (`strength` `1`–`100`, default `10`; `temporal` boolean, default `true`), `tint` (`hue` `0`–`360`, default `20`; `saturation`/`lightness` `0`–`1`, defaults `1`/`0.5`; requires FFmpeg ≥ 5.1), `gamma` (`gamma` `0.1`–`9.99`, default `1`; optional `red`/`green`/`blue` overrides, same range, defaulting to the base), `pixelate` (`factor` integer `2`–`64`, default `16`; requires a video stream), `reverse` (no parameters; reverses the audio too when a track is present; buffers the whole clip in memory). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_combined.mp4` (D-015). |
 
 Behavior: effects are applied in the given order and joined into one FFmpeg
 filter graph; the result is re-encoded once (libx264 CRF 18 + AAC 192k) with
 audio preserved. When no video filter is produced (e.g. `volume` only), the
-video stream is stream-copied. Refuses to overwrite.
+video stream is stream-copied. A `reverse` entry also reverses the audio
+(`areverse`) when the input has a track, and buffers the whole clip in
+memory — keep inputs modest. Refuses to overwrite.
 
 **Returns:** the shared render result (see Conventions) plus `effects_applied` —
 the list of applied effect types, in order.
 
 **Errors:** empty list; entries that are not objects or have a missing/unknown
-`type`; `volume`, `loudnorm`, or `echo` on an input without audio; fade
-durations outside the input's duration; output name invalid or already exists;
-FFmpeg failure.
+`type`; `volume`, `loudnorm`, or `echo` on an input without audio; `pixelate`
+or `reverse` on an input without a video stream; fade durations outside the
+input's duration; output name invalid or already exists; FFmpeg failure.
 
 ---
 

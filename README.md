@@ -7,7 +7,7 @@ shell commands.
 
 ## Feature highlights
 
-- **44 tools across 9 groups**: inspection, editing, effects, outputs,
+- **49 tools across 9 groups**: inspection, editing, effects, outputs,
   captions, composition, audio analysis, asset provenance, and timeline
   projects.
 - **Non-destructive by design**: input files are never modified or moved,
@@ -165,8 +165,8 @@ the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**44 tools** are implemented. Full specifications (parameters, returns,
-errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
+**49 tools** are implemented. Full specifications (parameters, returns,
+  errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
 Groups, in registration order:
 
 **Inspection**
@@ -205,7 +205,12 @@ Groups, in registration order:
 | `apply_color_temperature` | Shift color temperature in kelvin |
 | `normalize_loudness` | Loudness-normalize the audio track (`loudnorm`) |
 | `add_echo` | Add an echo to the audio track (`aecho`) |
-| `combine_effects` | Chain several of the above in a single render (14 effect types) |
+| `apply_film_grain` | Add film grain (animated or static, `noise`) |
+| `apply_tint` | Tint the whole image (hue/saturation/lightness, `colorize`) |
+| `apply_gamma` | Adjust gamma globally or per RGB channel (`gamma`) |
+| `apply_pixelate` | Pixelated look (two-stage `scale` with `neighbor`) |
+| `reverse_video` | Play the clip in reverse (`reverse`; audio reversed too) |
+| `combine_effects` | Chain several of the above in a single render (19 effect types) |
 
 **Outputs**
 
@@ -291,10 +296,13 @@ Groups, in registration order:
 ## Status
 
 - All planned tool milestones have been delivered; the latest is the extended
-  effects set (D-025).
-- **44 tools** registered across 9 groups.
-- Test suite: **323 passed, 1 skipped** (see [PROJECT_STATUS.md](PROJECT_STATUS.md)
-  for the live milestone state and the verified environment).
+  effects set (D-026).
+- **49 tools** registered across 9 groups.
+- Test suite: **verification run pending** for the D-026 additions (previous
+  baseline: 323 passed, 1 skipped; the new tests in
+  `video-editor/tests/test_new_effects.py` are written, and the user runs the
+  suite locally — see [PROJECT_STATUS.md](PROJECT_STATUS.md) for the live
+  milestone state and the verified environment).
 - Still pending: M5.2 placement test coverage and the M5 end-to-end
   integration test.
 

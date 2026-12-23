@@ -487,3 +487,68 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   `ARCHITECTURE.md` are updated (tool tables, ordering, the 14-type list,
   the `effects.py` tree comment); root `PROJECT_STATUS.md`, `CHANGELOG.md`,
   and `TODO.md` carry the 44-tool count and the milestone entry.
+
+## D-026 — Five more video effects: grain, tint, gamma, pixelate, reverse (49 tools total)
+
+- **Context:** the D-025 effect catalog covered speed, framing, and audio
+  shaping, but not a few everyday looks: film grain, whole-image tinting,
+  gamma adjustment, a pixelated look, and playing a clip in reverse. Each
+  is a single FFmpeg filter (`noise`, `colorize`, `gamma`, a two-stage
+  `scale`, `reverse`) and fits the established `combine_effects` extension
+  pattern, so no new module is needed.
+- **Decision:** five new tools in `tools/effects.py`, registered between
+  `add_echo` and `combine_effects` (49 tools total). All follow the
+  established contract — bare-filename `output/` targets (D-003), path
+  containment (D-005), bounded `is_error` validation messages (D-011),
+  libx264 CRF 18 + AAC 192k re-encode (`_VIDEO_ARGS`/`_AUDIO_ARGS`),
+  per-tool default output names (`<stem>_grain`, `_tinted`, `_gamma`,
+  `_pixelated`, `_reversed`).
+  - `apply_film_grain(input, strength?, temporal?, output_name?)` —
+    `noise=alls=<strength>:allf=t|u`; strength 1–100 (default 10),
+    `temporal` boolean (default true → animated per-frame grain `t`,
+    `false` → static `u`). Returns `strength`, `temporal`.
+  - `apply_tint(input, hue?, saturation?, lightness?, output_name?)` —
+    `colorize=hue=<h>:saturation=<s>:lightness=<l>` (hue 0–360 default 20,
+    saturation 0–1 default 1, lightness 0–1 default 0.5). `colorize`
+    requires FFmpeg ≥ 5.1. Returns the three parameters.
+  - `apply_gamma(input, gamma?, red?, green?, blue?, output_name?)` —
+    `gamma=red=<r>:green=<g>:blue=<b>`; base gamma 0.1–9.99 (default 1,
+    neutral), each omitted channel falls back to the base. Always returns
+    all four values with the channel defaults resolved.
+  - `apply_pixelate(input, factor?, output_name?)` — factor integer 2–64
+    (default 16); `scale` down to `max(2, dim/factor)` with
+    `flags=neighbor`, then upscale back to the source dimensions with
+    `flags=neighbor`; requires a video stream. Returns `factor`.
+  - `reverse_video(input, output_name?)` — `-vf reverse`; when the input
+    has an audio track, `-af areverse` is appended. Requires a video
+    stream. The `reverse` filter buffers the whole clip in memory, so the
+    tool is aimed at modest inputs; longer material should be reversed in
+    segments (or via a timeline build).
+  - `combine_effects` now accepts all five as spec types — 19 types total
+    (`color`, `fade`, `scale`, `volume`, `blur`, `sharpen`, `speed`,
+    `rotate`, `flip`, `letterbox`, `vignette`, `colortemperature`,
+    `loudnorm`, `echo`, `grain`, `tint`, `gamma`, `pixelate`, `reverse`)
+    — with unknown types rejected against the joined list; `pixelate` and
+    `reverse` raise "needs a video stream" on video-less inputs, and a
+    `reverse` entry also reverses the audio (`areverse`) when a track is
+    present.
+  - Validation messages name the parameter and its bounds ("strength must
+    be between 1 and 100", "factor must be an integer between 2 and 64",
+    …); Pydantic lax coercion still converts numeric strings, so the
+    custom validators only see the types they reject (booleans are
+    explicitly excluded from `pixelate`'s `factor`).
+- **Consequences:** grain, tint, gamma, pixelation, and playback reversal
+  are now one tool call away and fully combinable in one render (e.g.
+  `tint` + `gamma` + `grain` for a stylized look, or `reverse` + `fade`
+  for a rewind-out); `combine_effects` remains the single multi-effect
+  entry point and its 19-type list is the source of truth. Scope stays
+  deliberate: no grayscale, color-balance, curves, `asetrate` pitch, or
+  `zoompan` — each has a place in a later, dedicated decision.
+  `tests/test_new_effects.py` is extended (15 new standalone tests plus
+  the `combine_effects` spec-type coverage for all five); verification run
+  pending (user-side sandbox limitation — pytest's directory
+  create/scan/remove operations are denied in the agent's sandbox, so the
+  user runs the suite locally). `MCP_TOOLS.md` and `ARCHITECTURE.md` are
+  updated (tool tables, ordering, the 19-type list, the `effects.py` tree
+  comment); root `README.md`, `PROJECT_STATUS.md`, `CHANGELOG.md`, and
+  `TODO.md` carry the 49-tool count and the milestone entry.

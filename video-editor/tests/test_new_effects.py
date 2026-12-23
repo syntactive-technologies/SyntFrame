@@ -1,6 +1,7 @@
-"""Tests for the eight new effects (D-025): set_speed, rotate_video,
-flip_video, letterbox_video, apply_vignette, apply_color_temperature,
-normalize_loudness and add_echo, each also usable as a combine_effects type.
+"""Tests for the new effects (D-025): set_speed, rotate_video, flip_video,
+letterbox_video, apply_vignette, apply_color_temperature, normalize_loudness
+and add_echo, and (D-026): apply_film_grain, apply_tint, apply_gamma,
+apply_pixelate and reverse_video — each also usable as a combine_effects type.
 
 Renders synthetic clips into the isolated project tree (one with audio, one
 video only), then drives the new tools through the in-process MCP server.
@@ -57,6 +58,17 @@ OUT_COMBINE_NEW = "___fxn_combine_new.mp4"
 OUT_COMBINE_GEOM = "___fxn_combine_geom.mp4"
 OUT_COMBINE_CT_ALIAS = "___fxn_combine_ct_alias.mp4"
 OUT_OVERWRITE = "___fxn_overwrite.mp4"
+OUT_GRAIN_DEFAULT = "___fxn_grain.mp4"
+OUT_GRAIN_EXPLICIT = "___fxn_grain_static.mp4"
+OUT_TINT_DEFAULT = "___fxn_tint.mp4"
+OUT_TINT_EXPLICIT = "___fxn_tint_custom.mp4"
+OUT_GAMMA_DEFAULT = "___fxn_gamma.mp4"
+OUT_GAMMA_EXPLICIT = "___fxn_gamma_custom.mp4"
+OUT_PIXELATE_DEFAULT = "___fxn_pixelate.mp4"
+OUT_PIXELATE_EXPLICIT = "___fxn_pixelate_f8.mp4"
+OUT_REVERSE_DEFAULT = "___fxn_reverse.mp4"
+OUT_REVERSE_NOAUD = "___fxn_c_reversed.mp4"
+OUT_COMBINE_D026 = "___fxn_combine_d026.mp4"
 
 
 def _first(text: str) -> str:
@@ -644,6 +656,265 @@ def test_echo_bad_params(call_error, clips) -> None:
 
 
 # ---------------------------------------------------------------------------
+# D-026: apply_film_grain, apply_tint, apply_gamma, apply_pixelate,
+# reverse_video
+# ---------------------------------------------------------------------------
+
+
+def test_grain_defaults(call, clips) -> None:
+    payload = call(
+        "apply_film_grain",
+        {"input": FIXTURE_A_POSIX, "output_name": OUT_GRAIN_DEFAULT},
+    )
+    assert (
+        payload["output"] == f"output/{OUT_GRAIN_DEFAULT}"
+        and payload["output_size_bytes"] > 0
+        and payload["strength"] == 10.0
+        and payload["temporal"] is True
+    ), json.dumps(payload)
+    summary = probe_out(OUT_GRAIN_DEFAULT)
+    assert summary["video"], json.dumps(summary)
+
+
+def test_grain_explicit(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "apply_film_grain",
+        {
+            "input": FIXTURE_A_POSIX,
+            "strength": 25,
+            "temporal": False,
+            "output_name": OUT_GRAIN_EXPLICIT,
+        },
+        tmp_path,
+    )
+    assert payload["strength"] == 25 and payload["temporal"] is False
+    assert _vf(argv) == "noise=alls=25:allf=u", _vf(argv)
+
+
+def test_grain_bad_params(call_error, clips) -> None:
+    text = call_error(
+        "apply_film_grain", {"input": FIXTURE_A_POSIX, "strength": 0}
+    )
+    assert "between 1 and 100" in text, _first(text)
+
+    text = call_error(
+        "apply_film_grain", {"input": FIXTURE_A_POSIX, "strength": 101}
+    )
+    assert "between 1 and 100" in text, _first(text)
+
+    text = call_error(
+        "apply_film_grain", {"input": FIXTURE_A_POSIX, "strength": "grain"}
+    )
+    # Rejected either by pydantic (float parsing) or the value check.
+    assert "strength" in text, _first(text)
+
+    text = call_error(
+        "apply_film_grain", {"input": FIXTURE_A_POSIX, "temporal": "sometimes"}
+    )
+    assert "temporal" in text, _first(text)
+
+
+def test_tint_defaults(call, clips) -> None:
+    payload = call(
+        "apply_tint",
+        {"input": FIXTURE_A_POSIX, "output_name": OUT_TINT_DEFAULT},
+    )
+    assert (
+        payload["output"] == f"output/{OUT_TINT_DEFAULT}"
+        and payload["output_size_bytes"] > 0
+        and payload["hue"] == 20.0
+        and payload["saturation"] == 1.0
+        and payload["lightness"] == 0.5
+    ), json.dumps(payload)
+
+
+def test_tint_explicit(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "apply_tint",
+        {
+            "input": FIXTURE_A_POSIX,
+            "hue": 180,
+            "saturation": 0.8,
+            "lightness": 0.3,
+            "output_name": OUT_TINT_EXPLICIT,
+        },
+        tmp_path,
+    )
+    assert payload["hue"] == 180 and payload["saturation"] == 0.8
+    assert payload["lightness"] == 0.3
+    assert (
+        _vf(argv) == "colorize=hue=180:saturation=0.8:lightness=0.3"
+    ), _vf(argv)
+
+
+def test_tint_bad_params(call_error, clips) -> None:
+    text = call_error("apply_tint", {"input": FIXTURE_A_POSIX, "hue": 361})
+    assert "between 0 and 360" in text, _first(text)
+
+    text = call_error("apply_tint", {"input": FIXTURE_A_POSIX, "hue": "warm"})
+    # Rejected either by pydantic (float parsing) or the value check.
+    assert "hue" in text, _first(text)
+
+    text = call_error(
+        "apply_tint", {"input": FIXTURE_A_POSIX, "saturation": 2}
+    )
+    assert "between 0 and 1" in text, _first(text)
+
+    text = call_error(
+        "apply_tint", {"input": FIXTURE_A_POSIX, "lightness": -0.1}
+    )
+    assert "between 0 and 1" in text, _first(text)
+
+
+def test_gamma_defaults(call, clips) -> None:
+    payload = call(
+        "apply_gamma",
+        {"input": FIXTURE_A_POSIX, "output_name": OUT_GAMMA_DEFAULT},
+    )
+    assert (
+        payload["output"] == f"output/{OUT_GAMMA_DEFAULT}"
+        and payload["output_size_bytes"] > 0
+        and payload["gamma"] == 1.0
+        and payload["red"] == 1.0
+        and payload["green"] == 1.0
+        and payload["blue"] == 1.0
+    ), json.dumps(payload)
+
+
+def test_gamma_explicit(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "apply_gamma",
+        {
+            "input": FIXTURE_A_POSIX,
+            "gamma": 0.8,
+            "red": 0.6,
+            "output_name": OUT_GAMMA_EXPLICIT,
+        },
+        tmp_path,
+    )
+    assert payload["gamma"] == 0.8 and payload["red"] == 0.6
+    assert payload["green"] == 0.8 and payload["blue"] == 0.8
+    assert _vf(argv) == "gamma=red=0.6:green=0.8:blue=0.8", _vf(argv)
+
+
+def test_gamma_bad_params(call_error, clips) -> None:
+    text = call_error("apply_gamma", {"input": FIXTURE_A_POSIX, "gamma": 0})
+    assert "between 0.1 and 9.99" in text, _first(text)
+
+    text = call_error("apply_gamma", {"input": FIXTURE_A_POSIX, "gamma": 10})
+    assert "between 0.1 and 9.99" in text, _first(text)
+
+    text = call_error(
+        "apply_gamma", {"input": FIXTURE_A_POSIX, "gamma": "dim"}
+    )
+    # Rejected either by pydantic (float parsing) or the value check.
+    assert "gamma" in text, _first(text)
+
+
+def test_pixelate_defaults(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "apply_pixelate",
+        {"input": FIXTURE_A_POSIX, "output_name": OUT_PIXELATE_DEFAULT},
+        tmp_path,
+    )
+    assert (
+        payload["output"] == f"output/{OUT_PIXELATE_DEFAULT}"
+        and payload["output_size_bytes"] > 0
+        and payload["factor"] == 16
+    ), json.dumps(payload)
+    # 320x240 / 16 -> 20x15 intermediate frame, upscaled back to 320x240.
+    assert (
+        _vf(argv)
+        == "scale=20:15:flags=neighbor,scale=320:240:flags=neighbor"
+    ), _vf(argv)
+
+
+def test_pixelate_factor_8(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "apply_pixelate",
+        {
+            "input": FIXTURE_A_POSIX,
+            "factor": 8,
+            "output_name": OUT_PIXELATE_EXPLICIT,
+        },
+        tmp_path,
+    )
+    assert payload["factor"] == 8
+    assert (
+        _vf(argv)
+        == "scale=40:30:flags=neighbor,scale=320:240:flags=neighbor"
+    ), _vf(argv)
+
+
+def test_pixelate_bad_params(call_error, clips) -> None:
+    text = call_error(
+        "apply_pixelate", {"input": FIXTURE_A_POSIX, "factor": 1}
+    )
+    assert "between 2 and 64" in text, _first(text)
+
+    text = call_error(
+        "apply_pixelate", {"input": FIXTURE_A_POSIX, "factor": 65}
+    )
+    assert "between 2 and 64" in text, _first(text)
+
+    text = call_error(
+        "apply_pixelate", {"input": FIXTURE_A_POSIX, "factor": True}
+    )
+    # Rejected either by pydantic (bool is not an int) or the integer check.
+    assert "factor" in text, _first(text)
+
+    text = call_error(
+        "apply_pixelate", {"input": FIXTURE_A_POSIX, "factor": 16.5}
+    )
+    assert "factor" in text, _first(text)
+
+    text = call_error(
+        "apply_pixelate", {"input": FIXTURE_A_POSIX, "factor": "soft"}
+    )
+    assert "factor" in text, _first(text)
+
+
+def test_reverse_defaults(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "reverse_video",
+        {"input": FIXTURE_A_POSIX, "output_name": OUT_REVERSE_DEFAULT},
+        tmp_path,
+    )
+    assert (
+        payload["output"] == f"output/{OUT_REVERSE_DEFAULT}"
+        and payload["output_size_bytes"] > 0
+    ), json.dumps(payload)
+    assert _vf(argv) == "reverse", _vf(argv)
+    assert _af(argv) == "areverse", _af(argv)
+    summary = probe_out(OUT_REVERSE_DEFAULT)
+    assert bool(summary["audio"]), json.dumps(summary)
+    assert 1.5 < _duration(payload) < 2.5, json.dumps(payload)
+
+
+def test_reverse_video_only(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "reverse_video",
+        {"input": FIXTURE_C_POSIX, "output_name": OUT_REVERSE_NOAUD},
+        tmp_path,
+    )
+    assert (
+        payload["output"] == f"output/{OUT_REVERSE_NOAUD}"
+        and payload["output_size_bytes"] > 0
+    ), json.dumps(payload)
+    assert _vf(argv) == "reverse", _vf(argv)
+    assert "-af" not in argv, argv
+    summary = probe_out(OUT_REVERSE_NOAUD)
+    assert not summary["audio"], json.dumps(summary)
+
+
+# ---------------------------------------------------------------------------
 # combine_effects with the new types
 # ---------------------------------------------------------------------------
 
@@ -799,7 +1070,7 @@ def test_combine_new_type_errors(call_error, clips) -> None:
     )
     assert "between 0.1 and 10" in text, _first(text)
 
-    # The unknown-type message now lists all 14 supported types.
+    # The unknown-type message now lists all 19 supported types.
     text = call_error(
         "combine_effects",
         {
@@ -812,9 +1083,42 @@ def test_combine_new_type_errors(call_error, clips) -> None:
     expected = (
         "color, fade, scale, volume, blur, sharpen, "
         "speed, rotate, flip, letterbox, vignette, "
-        "colortemperature, loudnorm, echo"
+        "colortemperature, loudnorm, echo, "
+        "grain, tint, gamma, pixelate, reverse"
     )
     assert expected in text, _first(text)
+
+
+def test_combine_d026_types(call, clips, tmp_path) -> None:
+    payload, argv = _render_with_argv(
+        call,
+        "combine_effects",
+        {
+            "input": FIXTURE_A_POSIX,
+            "effects": [
+                {"type": "grain", "strength": 10, "temporal": False},
+                {"type": "tint", "hue": 90},
+                {"type": "gamma", "gamma": 0.7},
+                {"type": "pixelate", "factor": 16},
+                {"type": "reverse"},
+            ],
+            "output_name": OUT_COMBINE_D026,
+        },
+        tmp_path,
+    )
+    assert (
+        payload["output"] == f"output/{OUT_COMBINE_D026}"
+        and payload["output_size_bytes"] > 0
+        and payload["effects_applied"]
+        == ["grain", "tint", "gamma", "pixelate", "reverse"]
+    ), json.dumps(payload)
+    vf = _vf(argv)
+    assert "noise=alls=10:allf=u" in vf, vf
+    assert "colorize=hue=90:saturation=1:lightness=0.5" in vf, vf
+    assert "gamma=red=0.7:green=0.7:blue=0.7" in vf, vf
+    assert "scale=20:15:flags=neighbor" in vf, vf
+    assert vf.endswith(",reverse"), vf
+    assert _af(argv) == "areverse", _af(argv)
 
 
 # ---------------------------------------------------------------------------
