@@ -206,8 +206,12 @@ versioning follows semantic versioning once the first release is cut.
       20, saturation 0–1 default 1, lightness 0–1 default 0.5); requires
       FFmpeg >= 5.1 for the `colorize` filter.
     - `apply_gamma(input, gamma?, red?, green?, blue?, output_name?)` —
-      `gamma=red=<r>:green=<g>:blue=<b>`; base gamma 0.1–9.99 (default 1,
-      neutral) with per-channel overrides defaulting to the base.
+      gamma via `lutyuv` expression lookups with the gamma filter's
+      semantics (`out = in^gamma`; the pinned FFmpeg build has no `gamma`
+      filter):
+      `lutyuv=y='255*pow(val/255,<r>)':u='255*pow(val/255,<g>)':v='255*pow(val/255,<b>)'`;
+      base gamma 0.1–9.99 (default 1, neutral) with per-channel overrides
+      defaulting to the base.
     - `apply_pixelate(input, factor?, output_name?)` — factor integer
       2–64 (default 16); two-stage `scale` downscale to
       `max(2, dim/factor)` with `flags=neighbor`, then upscale back;

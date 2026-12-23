@@ -207,7 +207,7 @@ Groups, in registration order:
 | `add_echo` | Add an echo to the audio track (`aecho`) |
 | `apply_film_grain` | Add film grain (animated or static, `noise`) |
 | `apply_tint` | Tint the whole image (hue/saturation/lightness, `colorize`) |
-| `apply_gamma` | Adjust gamma globally or per RGB channel (`gamma`) |
+| `apply_gamma` | Adjust gamma globally or per RGB channel (`lutyuv` lookups) |
 | `apply_pixelate` | Pixelated look (two-stage `scale` with `neighbor`) |
 | `reverse_video` | Play the clip in reverse (`reverse`; audio reversed too) |
 | `combine_effects` | Chain several of the above in a single render (19 effect types) |

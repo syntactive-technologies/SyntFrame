@@ -537,7 +537,9 @@ invalid or already exists; FFmpeg failure.
 
 ### `apply_gamma`
 
-Adjust the gamma with the `gamma` filter, per channel.
+Adjust the gamma per channel. The pinned FFmpeg build has no `gamma`
+filter, so this uses `lutyuv` expression lookups with the gamma
+semantics `out = in^gamma` (red→y, green→u, blue→v plane order).
 
 | Param | Type | Notes |
 | --- | --- | --- |
@@ -549,7 +551,8 @@ Adjust the gamma with the `gamma` filter, per channel.
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_gamma.mp4` (D-015). |
 
 Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
-emitted as `gamma=red=<red>:green=<green>:blue=<blue>`, with each omitted
+emitted as `lutyuv=y='255*pow(val/255,<red>)':u='255*pow(val/255,<green>)':v='255*pow(val/255,<blue>)'`
+(`val` is the 0–255 plane value in `lutyuv` expressions), with each omitted
 channel falling back to the base `gamma`. Refuses to overwrite.
 
 **Returns:** the shared render result (see Conventions) plus `gamma`, `red`,

@@ -538,8 +538,13 @@ def _build_tint_filter(spec: dict[str, Any]) -> str:
     )
 
 
-# gamma: per-channel gamma in 0.1-9.99 (the filter's native range); below 1
-# brightens midtones, above 1 darkens them.
+# gamma: per-channel gamma in 0.1-9.99 (the gamma filter's native range);
+# below 1 brightens midtones, above 1 darkens them. The pinned FFmpeg build
+# has no `gamma` filter, so this is implemented with `lutyuv` expression
+# lookups: each channel maps to the matching plane in order (red→y,
+# green→u, blue→v) with out = in^g. In `lutyuv` expressions `val` is the
+# 0-255 plane value, so the expression normalizes it (`val/255`), raises it
+# to the channel gamma, and scales back to 0-255 (`255*pow(val/255,g)`).
 _GAMMA_MIN = 0.1
 _GAMMA_MAX = 9.99
 
@@ -563,7 +568,10 @@ def _build_gamma_filter(spec: dict[str, Any]) -> str:
     red = _check_gamma("gamma.red", spec.get("red", base))
     green = _check_gamma("gamma.green", spec.get("green", base))
     blue = _check_gamma("gamma.blue", spec.get("blue", base))
-    return f"gamma=red={red:g}:green={green:g}:blue={blue:g}"
+    expr = lambda g: f"255*pow(val/255,{g:g})"  # noqa: E731
+    return (
+        f"lutyuv=y='{expr(red)}':u='{expr(green)}':v='{expr(blue)}'"
+    )
 
 
 # pixelate: downscale by an integer factor and upscale back with the
@@ -1652,10 +1660,10 @@ def register(server: MCPServer) -> None:
         name="apply_gamma",
         title="Adjust gamma",
         description=(
-            "Adjust the gamma of an input video (FFmpeg gamma) and render "
-            "into output/. 'gamma' is the per-channel gamma in 0.1-9.99 "
-            "(default 1; below 1 brightens midtones, above 1 darkens "
-            "them). 'red', 'green' and 'blue' (each in 0.1-9.99) override "
+            "Adjust the gamma of an input video (FFmpeg lutyuv expression "
+            "lookups, out = in^gamma) and render into output/. 'gamma' is "
+            "the per-channel gamma in 0.1-9.99 (default 1; below 1 "
+            "brightens midtones, above 1 darkens them). 'red', 'green' and 'blue' (each in 0.1-9.99) override "
             "the channel value and default to 'gamma'. The video is "
             "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
             "is preserved. Inputs must live under input/footage/ or "

@@ -797,7 +797,11 @@ def test_gamma_explicit(call, clips, tmp_path) -> None:
     )
     assert payload["gamma"] == 0.8 and payload["red"] == 0.6
     assert payload["green"] == 0.8 and payload["blue"] == 0.8
-    assert _vf(argv) == "gamma=red=0.6:green=0.8:blue=0.8", _vf(argv)
+    assert (
+        _vf(argv)
+        == "lutyuv=y='255*pow(val/255,0.6)':"
+        "u='255*pow(val/255,0.8)':v='255*pow(val/255,0.8)'"
+    ), _vf(argv)
 
 
 def test_gamma_bad_params(call_error, clips) -> None:
@@ -1115,7 +1119,10 @@ def test_combine_d026_types(call, clips, tmp_path) -> None:
     vf = _vf(argv)
     assert "noise=alls=10:allf=u" in vf, vf
     assert "colorize=hue=90:saturation=1:lightness=0.5" in vf, vf
-    assert "gamma=red=0.7:green=0.7:blue=0.7" in vf, vf
+    assert (
+        "lutyuv=y='255*pow(val/255,0.7)':"
+        "u='255*pow(val/255,0.7)':v='255*pow(val/255,0.7)'" in vf
+    ), vf
     assert "scale=20:15:flags=neighbor" in vf, vf
     assert vf.endswith(",reverse"), vf
     assert _af(argv) == "areverse", _af(argv)

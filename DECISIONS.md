@@ -493,9 +493,9 @@ Numbered sequentially; superseded decisions are marked, never deleted.
 - **Context:** the D-025 effect catalog covered speed, framing, and audio
   shaping, but not a few everyday looks: film grain, whole-image tinting,
   gamma adjustment, a pixelated look, and playing a clip in reverse. Each
-  is a single FFmpeg filter (`noise`, `colorize`, `gamma`, a two-stage
-  `scale`, `reverse`) and fits the established `combine_effects` extension
-  pattern, so no new module is needed.
+  is a single FFmpeg filter (`noise`, `colorize`, `lutyuv` expression
+  lookups, a two-stage `scale`, `reverse`) and fits the established
+  `combine_effects` extension pattern, so no new module is needed.
 - **Decision:** five new tools in `tools/effects.py`, registered between
   `add_echo` and `combine_effects` (49 tools total). All follow the
   established contract — bare-filename `output/` targets (D-003), path
@@ -512,9 +512,13 @@ Numbered sequentially; superseded decisions are marked, never deleted.
     saturation 0–1 default 1, lightness 0–1 default 0.5). `colorize`
     requires FFmpeg ≥ 5.1. Returns the three parameters.
   - `apply_gamma(input, gamma?, red?, green?, blue?, output_name?)` —
-    `gamma=red=<r>:green=<g>:blue=<b>`; base gamma 0.1–9.99 (default 1,
-    neutral), each omitted channel falls back to the base. Always returns
-    all four values with the channel defaults resolved.
+    gamma via `lutyuv` expression lookups with the gamma filter's
+    semantics (`out = in^gamma`; see the fix note below — the pinned FFmpeg
+    build has no `gamma` filter):
+    `lutyuv=y='255*pow(val/255,<r>)':u='255*pow(val/255,<g>)':v='255*pow(val/255,<b>)'`;
+    base gamma 0.1–9.99 (default 1, neutral), each omitted channel falls
+    back to the base. Always returns all four values with the channel
+    defaults resolved.
   - `apply_pixelate(input, factor?, output_name?)` — factor integer 2–64
     (default 16); `scale` down to `max(2, dim/factor)` with
     `flags=neighbor`, then upscale back to the source dimensions with
@@ -552,3 +556,23 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   updated (tool tables, ordering, the 19-type list, the `effects.py` tree
   comment); root `README.md`, `PROJECT_STATUS.md`, `CHANGELOG.md`, and
   `TODO.md` carry the 49-tool count and the milestone entry.
+- **Fix (follow-up) — gamma implementation:** the pinned FFmpeg build
+  (gyan.dev 2026, `S:\zelda\Documents\AI\ffmpeg\bin\`) has no `gamma`
+  filter (`No such filter: 'gamma'`, error `3015096584`/`0xB3B6B908`), and
+  no `curves` expression syntax (keypoint-only `curves`); `lutrgb`
+  expression lookups were also broken in this build (non-monotonic
+  mapping — `pow(val,2)` and `pow(val,4)` both yield 235 on gray 128).
+  `apply_gamma` therefore emits `lutyuv` expression lookups with the gamma
+  filter's semantics, `out = in^gamma` (red→y, green→u, blue→v plane
+  order): `lutyuv=y='255*pow(val/255,<r>)':u='255*pow(val/255,<g>)':v='255*pow(val/255,<b>)'`,
+  where `val` is the 0–255 plane value (`lutyuv`'s `val` domain is 0–255;
+  `/255` normalizes and the leading `255*` scales back). Single quotes
+  inside the filtergraph string are required (the expression contains a
+  comma). Verified against the gamma definition: gray 126 probe gave
+  γ=1→126, γ=0.5→179, γ=2→62 (≤2 LSB against `in^γ`), and a full render of
+  a 2 s 320×240 clip at γ=0.6/0.8/0.8 raised YAVG 126.05→158.27 with
+  exit 0 and both streams intact. Tool parameters, payload keys,
+  validation ranges, and the `combine_effects` `gamma` spec are unchanged;
+  the two exact-filter-string assertions in `tests/test_new_effects.py`
+  (`test_gamma_explicit`, `test_combine_d026_types`) now expect the
+  `lutyuv` form.
