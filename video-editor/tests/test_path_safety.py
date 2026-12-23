@@ -15,6 +15,7 @@ from video_editor.project import (
     OutputExistsError,
     PathSafetyError,
     ensure_output_absent,
+    resolve_chain_input,
     resolve_input_path,
     resolve_output_name,
 )
@@ -53,6 +54,20 @@ def test_input_layout_enforced() -> None:
     rejected(resolve_input_path, "input/notes.txt", must_exist=False)
     rejected(resolve_input_path, "input/resources/loose.png", must_exist=False)
     rejected(resolve_input_path, "output/x.mp4", must_exist=False)
+
+
+def test_chain_input_ok() -> None:
+    p = resolve_chain_input("output/prev.mp4", must_exist=False)
+    assert p == project.OUTPUT_DIR / "prev.mp4", p
+    p2 = resolve_chain_input("input/footage/clip.mp4", must_exist=False)
+    assert p2 == project.FOOTAGE_DIR / "clip.mp4", p2
+
+
+def test_chain_input_rejects() -> None:
+    rejected(resolve_chain_input, "input/notes.txt", must_exist=False)
+    rejected(resolve_chain_input, r"C:\Windows\win.ini")
+    rejected(resolve_chain_input, "input/../../Windows/win.ini", must_exist=False)
+    rejected(resolve_chain_input, "")
 
 
 def test_missing_and_dirs() -> None:

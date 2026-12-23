@@ -7,6 +7,7 @@ toolchain instead of crashing when FFmpeg is missing.
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 from dataclasses import dataclass
@@ -14,6 +15,10 @@ from pathlib import Path
 
 ENV_FFMPEG = "VIDEO_EDITOR_FFMPEG"
 ENV_FFPROBE = "VIDEO_EDITOR_FFPROBE"
+ENV_EDIT_TIMEOUT = "VIDEO_EDITOR_EDIT_TIMEOUT"
+
+# Generous default: renders are re-encodes and long inputs can take a while.
+DEFAULT_EDIT_TIMEOUT = 600.0
 
 
 class ToolchainError(RuntimeError):
@@ -49,3 +54,30 @@ def get_toolchain() -> Toolchain:
         ffmpeg=_resolve_one("ffmpeg", ENV_FFMPEG),
         ffprobe=_resolve_one("ffprobe", ENV_FFPROBE),
     )
+
+
+def get_edit_timeout() -> float:
+    """Seconds allowed per render (D-008 env override).
+
+    Returns :data:`DEFAULT_EDIT_TIMEOUT` unless ``VIDEO_EDITOR_EDIT_TIMEOUT``
+    is set, in which case it must be a finite number of seconds greater than
+    zero; otherwise :class:`ToolchainError` is raised. Lazy like toolchain
+    discovery so an invalid value surfaces at render time with an actionable
+    message instead of at import time.
+    """
+    override = os.environ.get(ENV_EDIT_TIMEOUT)
+    if not override:
+        return DEFAULT_EDIT_TIMEOUT
+    try:
+        value = float(override)
+    except ValueError:
+        raise ToolchainError(
+            f"{ENV_EDIT_TIMEOUT} is set to {override!r}, which is not a "
+            "number of seconds"
+        ) from None
+    if not math.isfinite(value) or value <= 0:
+        raise ToolchainError(
+            f"{ENV_EDIT_TIMEOUT} is set to {override!r}, which must be a "
+            "finite number of seconds greater than 0"
+        )
+    return value

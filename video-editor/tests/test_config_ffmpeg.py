@@ -59,3 +59,36 @@ def test_timeout() -> None:
         runner.run(
             sys.executable, ["-c", "import time; time.sleep(8)"], timeout=2
         )
+
+
+def test_edit_timeout_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(config.ENV_EDIT_TIMEOUT, raising=False)
+    assert config.get_edit_timeout() == 600.0
+
+
+def test_edit_timeout_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(config.ENV_EDIT_TIMEOUT, "900")
+    assert config.get_edit_timeout() == 900.0
+    monkeypatch.setenv(config.ENV_EDIT_TIMEOUT, "72.5")
+    assert config.get_edit_timeout() == 72.5
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "inf", "nan", ""])
+def test_edit_timeout_invalid(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv(config.ENV_EDIT_TIMEOUT, value)
+    with pytest.raises(ToolchainError):
+        config.get_edit_timeout()
+
+
+def test_edit_timeout_invalid_surfaces_as_tool_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from video_editor.tools import common
+
+    monkeypatch.setenv(config.ENV_EDIT_TIMEOUT, "abc")
+    with pytest.raises(ToolError, match=config.ENV_EDIT_TIMEOUT):
+        common._run_ffmpeg_or_raise(["-version"])

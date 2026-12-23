@@ -67,9 +67,44 @@ def _input_roots() -> tuple[Path, ...]:
     return (FOOTAGE_DIR, *(RESOURCES_DIR / c for c in RESOURCE_CATEGORIES))
 
 
+def _resolve_under_roots(
+    raw: str,
+    roots: tuple[Path, ...],
+    *,
+    must_exist: bool,
+    allowed: str,
+) -> Path:
+    """Shared containment check for the input and chain-input resolvers.
+
+    *raw* is resolved against the project root (D-005) and must stay inside
+    one of *roots*; *allowed* is the human-readable root list used in the
+    rejection message. ``must_exist`` additionally requires a regular file.
+    """
+    if not raw or not raw.strip():
+        raise PathSafetyError("path must not be empty")
+    resolved = _resolve_under_root(raw.strip())
+    if not any(resolved.is_relative_to(root.resolve()) for root in roots):
+        raise PathSafetyError(f"{allowed}: {raw!r}")
+    if must_exist and not resolved.is_file():
+        raise PathSafetyError(f"not an existing file: {raw!r}")
+    return resolved
+
+
 def rel_of(path: Path) -> str:
     """Project-relative POSIX string for a resolved path under the root."""
     return path.relative_to(PROJECT_ROOT).as_posix()
+
+
+# Human-readable root lists for the rejection messages (kept verbatim so
+# error text stays stable for existing consumers).
+_INPUT_ALLOWED = (
+    "input paths must live inside input/footage/ or "
+    "input/resources/{images,audio,fonts,other}/"
+)
+_CHAIN_ALLOWED = (
+    "asset paths must live inside input/footage/, "
+    "input/resources/{images,audio,fonts,other}/, or output/"
+)
 
 
 def resolve_input_path(raw: str, *, must_exist: bool = True) -> Path:
@@ -79,17 +114,9 @@ def resolve_input_path(raw: str, *, must_exist: bool = True) -> Path:
     must live under ``input/footage/`` or ``input/resources/<category>/``.
     Absolute paths are accepted only when they resolve inside those roots.
     """
-    if not raw or not raw.strip():
-        raise PathSafetyError("path must not be empty")
-    resolved = _resolve_under_root(raw.strip())
-    if not any(resolved.is_relative_to(root.resolve()) for root in _input_roots()):
-        raise PathSafetyError(
-            "input paths must live inside input/footage/ or "
-            f"input/resources/{{images,audio,fonts,other}}/: {raw!r}"
-        )
-    if must_exist and not resolved.is_file():
-        raise PathSafetyError(f"not an existing file: {raw!r}")
-    return resolved
+    return _resolve_under_roots(
+        raw, _input_roots(), must_exist=must_exist, allowed=_INPUT_ALLOWED
+    )
 
 
 def resolve_chain_input(raw: str, *, must_exist: bool = True) -> Path:
@@ -101,19 +128,12 @@ def resolve_chain_input(raw: str, *, must_exist: bool = True) -> Path:
     lineage sources can reference prior renders. The strict input resolver
     used by media tools is unchanged.
     """
-    if not raw or not raw.strip():
-        raise PathSafetyError("path must not be empty")
-    resolved = _resolve_under_root(raw.strip())
-    roots = (*_input_roots(), OUTPUT_DIR)
-    if not any(resolved.is_relative_to(root.resolve()) for root in roots):
-        raise PathSafetyError(
-            "asset paths must live inside input/footage/, "
-            "input/resources/{images,audio,fonts,other}/, or output/: "
-            f"{raw!r}"
-        )
-    if must_exist and not resolved.is_file():
-        raise PathSafetyError(f"not an existing file: {raw!r}")
-    return resolved
+    return _resolve_under_roots(
+        raw,
+        (*_input_roots(), OUTPUT_DIR),
+        must_exist=must_exist,
+        allowed=_CHAIN_ALLOWED,
+    )
 
 
 def resolve_output_name(raw: str) -> Path:

@@ -19,12 +19,9 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import asset_registry, project
+from .. import asset_registry, config, project
 from ..media import ffmpeg as runner
 from ..media import probe as probe_mod
-
-# Renders are re-encodes; keep the timeout generous for long inputs.
-EDIT_TIMEOUT = 600.0
 
 # Shared re-encode profile for every render (D-013): H.264 + AAC in an MP4
 # container with faststart for streaming.
@@ -121,13 +118,19 @@ def _probe_duration(path: Path) -> float | None:
 
 
 def _run_ffmpeg_or_raise(argv: list[str]) -> None:
+    """Run one render; renders are re-encodes, so the timeout is generous by
+    default and overridable via ``VIDEO_EDITOR_EDIT_TIMEOUT`` (config)."""
     dump_path = os.environ.get("VE_DUMP_ARGV")
     if dump_path:
         Path(dump_path).write_text(json.dumps(argv), encoding="utf-8")
     try:
-        runner.run_ffmpeg(argv, timeout=EDIT_TIMEOUT)
+        runner.run_ffmpeg(argv, timeout=config.get_edit_timeout())
     except runner.FFmpegError as exc:
         raise ToolError(runner.error_message(exc)) from exc
+    except config.ToolchainError as exc:
+        # Bad VIDEO_EDITOR_EDIT_TIMEOUT or missing toolchain: keep the
+        # D-011 structured-error shape for tools.
+        raise ToolError(str(exc)) from exc
 
 
 def _render_result(
