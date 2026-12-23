@@ -1,118 +1,301 @@
 # Video Editor MCP
 
 An MCP (Model Context Protocol) server that lets AI agents inspect footage,
-perform edits, and produce finished videos. FFmpeg is the editing engine;
-the server exposes **meaningful editing operations** as MCP tools — never raw
+perform edits, and produce finished videos. FFmpeg is the editing engine; the
+server exposes **meaningful editing operations** as MCP tools, never raw
 shell commands.
 
-## Principles
+## Feature highlights
 
-- **Non-destructive** — input files are never modified or moved; every render
-  is written to `output/`.
-- **Fixed tool surface** — no unrestricted shell execution over MCP. The
-  server runs a known set of operations, nothing else.
-- **Path safety** — every file argument is resolved and confined to the
-  project root; traversal (`..`), absolute escapes, and symlink escapes are
-  rejected. Writes happen only under `output/`.
-- **Minimal dependencies** — one pip package (`mcp`); FFmpeg/ffprobe are
+- **44 tools across 9 groups**: inspection, editing, effects, outputs,
+  captions, composition, audio analysis, asset provenance, and timeline
+  projects.
+- **Non-destructive by design**: input files are never modified or moved,
+  every render lands in `output/`, and existing outputs are never
+  overwritten.
+- **Safe by construction**: no unrestricted shell execution, and every file
+  argument is resolved and confined to the project.
+- **Lightweight**: one direct pip dependency (`mcp`); FFmpeg and ffprobe are
   external binaries.
-- **Traceable state** — the markdown progress files in this directory
-  (`PROJECT_STATUS.md`, `CHANGELOG.md`, `DECISIONS.md`, `TODO.md`) are the
-  source of truth and are updated after every significant task.
+- **Timeline projects**: place clips on video and audio tracks, validate the
+  plan, then render the sequence in one build.
+- **Provenance tracking**: an asset registry records every derived file and
+  its lineage chain.
+- **Beat-aware planning**: audio analysis (tempo, onsets, loudness) helps
+  place cuts and effects on the beat.
 
-## Layout
+## Contents
 
-```
-video-editor/
-├── input/
-│   ├── footage/            # source video files (read-only for the server)
-│   └── resources/
-│       ├── images/         # stills / overlays
-│       ├── audio/          # music, narration
-│       │   ├── music/          # library music for compose_media
-│       │   └── sound_effects/  # library SFX for compose_media
-│       ├── fonts/          # title fonts
-│       └── other/          # anything else
-├── output/                 # all rendered results land here
-├── projects/               # timeline project plans (JSON documents)
-├── .registry/              # asset provenance registry (created at runtime)
-├── src/                    # server + tool implementation (Python package)
-├── tests/                  # integration tests
-├── docs/
-│   ├── ARCHITECTURE.md     # design, module plan, safety model
-│   ├── MCP_TOOLS.md        # tool reference (parameters, returns, errors)
-│   └── USAGE.md            # install, register with an MCP host, workflows
-├── PROJECT_STATUS.md       # current milestone + verified environment
-├── CHANGELOG.md            # notable changes
-├── DECISIONS.md            # accepted design decisions
-├── TODO.md                 # milestone checklist
-└── requirements.txt        # pip dependency: mcp
-```
+- [Feature highlights](#feature-highlights)
+- [Demo (GIF placeholders)](#demo-gif-placeholders)
+- [Setup](#setup)
+- [Project layout](#project-layout)
+- [Running](#running)
+- [Tools](#tools)
+- [Documentation](#documentation)
+- [Principles](#principles)
+- [Status](#status)
+- [License](#license)
+
+## Demo (GIF placeholders)
+
+This section is reserved for short GIFs of real renders. Each placeholder is
+an HTML comment with a `TODO` marker, so no broken image links appear until
+the assets exist. When a GIF is ready, add the image line and delete the
+comment, for example `![](assets/demo/trim.gif)`.
+
+**Trim**
+
+<!-- TODO: GIF (trim): show trim_video cutting a segment, then
+     concatenate_videos joining the pieces back together.
+     Suggested asset: assets/demo/trim.gif -->
+
+**Effects**
+
+<!-- TODO: GIF (effects): a before/after sweep of apply_color, apply_blur,
+     apply_sharpen, fade, and set_speed on one clip.
+     Suggested asset: assets/demo/effects.gif -->
+
+**Captions**
+
+<!-- TODO: GIF (captions): add_captions burning styled subtitles (font, size,
+     outline, alignment) into a clip.
+     Suggested asset: assets/demo/captions.gif -->
+
+**Compose**
+
+<!-- TODO: GIF (compose): compose_media layering background music and an image
+     overlay, plus overlay_video picture-in-picture on the same footage.
+     Suggested asset: assets/demo/compose.gif -->
+
+**Timeline**
+
+<!-- TODO: GIF (timeline): create_timeline_project, add_timeline_clip on
+     multiple tracks, then build_timeline rendering the sequence.
+     Suggested asset: assets/demo/timeline.gif -->
 
 ## Setup
 
-1. Python 3.10+ (a venv lives at the workspace root: `venv/`).
-2. `venv\Scripts\pip install -r requirements.txt`
-3. Make sure `ffmpeg` and `ffprobe` are on PATH, or set
-   `VIDEO_EDITOR_FFMPEG` / `VIDEO_EDITOR_FFPROBE` to their full paths.
-4. Drop footage into `input/footage/` and supporting assets into
-   `input/resources/<category>/`.
+1. Python 3.14 or newer (the project is developed and verified on
+   Python 3.14).
+2. Create a virtual environment and install dependencies:
+
+   ```powershell
+   py -3.14 -m venv venv
+   .\venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   ```
+
+   The only direct dependency is the official `mcp` SDK; the rest are
+   transitive requirements pinned for a reproducible install.
+3. Make sure `ffmpeg` and `ffprobe` are on PATH, or point the server at them
+   with `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` environment
+   variables.
+4. Drop source clips into `video-editor/input/footage/` and supporting assets
+   (images, music, sound effects, fonts) into
+   `video-editor/input/resources/<category>/`.
+
+## Project layout
+
+```
+.
+├── run_server.py               # entrypoint: stdio (default), --http, --stop
+├── requirements.txt            # pip dependencies (direct: mcp)
+├── README.md
+├── LICENSE                     # Apache 2.0
+├── CHANGELOG.md                # notable changes
+├── DECISIONS.md                # accepted design decisions (D-001 and on)
+├── PROJECT_STATUS.md           # current milestone + verified environment
+├── TODO.md                     # milestone checklist
+└── video-editor/               # the server project
+    ├── src/video_editor/       # Python package: server, tools, media helpers
+    ├── tests/                  # test suite (run with pytest)
+    ├── docs/
+    │   ├── ARCHITECTURE.md     # design, module plan, safety model
+    │   ├── MCP_TOOLS.md        # tool reference (parameters, returns, errors)
+    │   └── USAGE.md            # install, MCP host registration, workflows
+    ├── input/
+    │   ├── footage/            # source clips (read-only for the server)
+    │   └── resources/
+    │       ├── images/         # stills and overlays
+    │       ├── audio/
+    │       │   ├── music/      # background music for compose_media
+    │       │   └── sound_effects/  # SFX for compose_media
+    │       ├── fonts/          # caption/title fonts
+    │       └── other/          # anything else
+    ├── output/                 # all rendered results land here
+    ├── projects/               # timeline project plans (JSON documents)
+    └── .registry/              # asset provenance registry (created at runtime)
+```
 
 ## Running
 
-- **Production (stdio)** — the MCP host spawns the server; see
-  `docs/USAGE.md` for the host configuration snippet.
-- **Local testing (streamable HTTP)** — for environments where spawning a
-  stdio subprocess from an agent shell is restricted; see
-  `docs/ARCHITECTURE.md` § Transports.
-- **Stop a local server** — `python run_server.py --stop` (D-023) force-kills
-  the `--http` server and any FFmpeg children by its recorded PID.
+**Production (stdio).** The MCP host spawns the server; stdout carries
+JSON-RPC only. Configure your host to launch the venv Python with the
+repo-root `run_server.py` as the argument. Example using the common
+`mcpServers` format (Windows paths shown):
+
+```json
+{
+  "mcpServers": {
+    "video-editor": {
+      "command": "C:\\path\\to\\SyntFrame\\venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\SyntFrame\\run_server.py"]
+    }
+  }
+}
+```
+
+On Linux or macOS, use `venv/bin/python` with the absolute path to
+`run_server.py` instead.
+
+**Local testing (streamable HTTP, loopback only).** For environments where
+spawning a stdio subprocess from an agent shell is restricted:
+
+```
+python run_server.py --http 8765
+```
+
+The endpoint is `http://127.0.0.1:8765/mcp`; `GET /health` returns a liveness
+report (status, version, uptime, selfcheck). Stop the server with `Ctrl+C`,
+or from another shell with `python run_server.py --stop`, which force-kills
+the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**36 tools** are implemented (full specs in `docs/MCP_TOOLS.md`), registered
-in module order: inspection → editing → effects → outputs → captions →
-compose → analysis → registry → timeline.
+**44 tools** are implemented. Full specifications (parameters, returns,
+errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
+Groups, in registration order:
+
+**Inspection**
 
 | Tool | Purpose |
 | --- | --- |
-| `list_input_files` | Inventory footage/resources under `input/` |
-| `get_media_info` | ffprobe summary of any input file |
-| `get_project_status` | Server identity, toolchain, input counts, output inventory |
-| `trim_video` | Cut a segment out of an input clip |
-| `concatenate_videos` | Join clips in order into one video |
+| `list_input_files` | Inventory footage and resources under `input/` |
+| `get_media_info` | ffprobe summary of any input file (format, streams, fps, audio) |
+| `get_project_status` | Server identity, toolchain versions, input counts, output inventory |
+
+**Editing**
+
+| Tool | Purpose |
+| --- | --- |
+| `trim_video` | Cut a `[start, end)` segment out of an input clip |
+| `concatenate_videos` | Join two or more clips, in order, into one video |
+
+**Effects**
+
+| Tool | Purpose |
+| --- | --- |
 | `extract_thumbnail` | Grab a single frame as a PNG (no re-encode) |
 | `preview_frames` | Contact-sheet PNG of frames at given timestamps |
-| `apply_color` | Adjust brightness/contrast/saturation (`eq`) |
-| `set_volume` | Change audio volume (video stream copied) |
-| `fade` | Fade video and audio in/out |
+| `apply_color` | Adjust brightness, contrast, and saturation (`eq`) |
+| `set_volume` | Scale audio volume; the video stream is copied through |
+| `fade` | Fade video and audio in and/or out |
 | `scale_video` | Resize with aspect-ratio preservation |
-| `crop_video` | Crop to a box, with optional rescale |
+| `crop_video` | Crop a rectangular box, with optional rescale |
 | `apply_blur` | Gaussian blur (`gblur`) |
 | `apply_sharpen` | Unsharp mask (`unsharp`, luma only) |
-| `combine_effects` | Chain several effects in a single render |
-| `list_output_files` | Inventory rendered results |
+| `set_speed` | Change playback speed (0.1x to 10x), audio retimed |
+| `rotate_video` | Rotate by 90, 180, or 270 degrees |
+| `flip_video` | Mirror horizontally and/or vertically |
+| `letterbox_video` | Add black bars around the frame |
+| `apply_vignette` | Darken the frame corners |
+| `apply_color_temperature` | Shift color temperature in kelvin |
+| `normalize_loudness` | Loudness-normalize the audio track (`loudnorm`) |
+| `add_echo` | Add an echo to the audio track (`aecho`) |
+| `combine_effects` | Chain several of the above in a single render (14 effect types) |
+
+**Outputs**
+
+| Tool | Purpose |
+| --- | --- |
+| `list_output_files` | Inventory rendered results in `output/` |
 | `get_output_info` | ffprobe summary of a rendered file |
 | `delete_output` | Permanently delete one output file |
-| `rename_output` | Rename one output file |
-| `add_captions` | Burn styled subtitles into a video |
-| `compose_media` | Compose footage with images, music, and sound effects |
-| `overlay_video` | Picture-in-picture: overlay one video on another (position, size, timing, audio mode) |
-| `analyze_audio` | Analyze an audio track |
-| `register_asset` | Record a file (with lineage sources) in the asset registry |
-| `list_assets` | List registry entries, optionally filtered by kind/status |
+| `rename_output` | Rename one output file (outputs are never overwritten) |
+
+**Captions**
+
+| Tool | Purpose |
+| --- | --- |
+| `add_captions` | Burn styled subtitles (per-caption font, size, color, outline, box, alignment) |
+
+**Composition**
+
+| Tool | Purpose |
+| --- | --- |
+| `compose_media` | Layer background music, sound effects, and image overlays in one render |
+| `overlay_video` | Picture-in-picture: one video on another (position, size, timing, audio mode) |
+
+**Audio analysis**
+
+| Tool | Purpose |
+| --- | --- |
+| `analyze_audio` | Duration, estimated tempo/BPM, onsets, and loudness profile of any audio track |
+
+**Asset registry**
+
+| Tool | Purpose |
+| --- | --- |
+| `register_asset` | Record a file, with optional lineage sources, in the registry |
+| `list_assets` | List registry entries, optionally filtered by kind or status |
 | `get_asset_info` | Registry entry for one asset, with live status |
 | `get_asset_history` | Walk an asset's lineage chain transitively |
-| `create_timeline_project` | Start a timeline project under `projects/` (video + audio tracks) |
+
+**Timeline**
+
+| Tool | Purpose |
+| --- | --- |
+| `create_timeline_project` | Create an empty project under `projects/` (video + audio tracks) |
 | `add_timeline_clip` | Place a clip (footage, resource, or render) on a track at a frame range |
-| `update_timeline_clip` | Edit a clip's placement; validated before anything is written |
-| `remove_timeline_clip` | Remove a clip; its id is retired, never reused |
 | `add_timeline_track` | Add another video or audio track |
-| `build_timeline` | Validate the project, then render selected clips into `output/` |
-| `list_timeline_projects` | List timeline projects with clip/build counts |
-| `get_timeline_project` | Full timeline project document (tracks, clips, builds) |
+| `update_timeline_clip` | Edit a clip's placement; validated before anything is written |
+| `remove_timeline_clip` | Remove a clip; its id is retired and never reused |
+| `build_timeline` | Validate the project, then render the selected clips into `output/` |
+| `list_timeline_projects` | List timeline projects with clip and build counts |
+| `get_timeline_project` | Full project document (tracks, clips, build history) |
 | `delete_timeline_project` | Delete a project plan; its renders are kept |
+
+## Documentation
+
+- [video-editor/docs/USAGE.md](video-editor/docs/USAGE.md): installation,
+  MCP host registration, example workflows, and troubleshooting.
+- [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md): the full
+  tool reference with parameters, return shapes, and error behavior.
+- [video-editor/docs/ARCHITECTURE.md](video-editor/docs/ARCHITECTURE.md):
+  component design, module plan, transports, and the safety model.
+- Progress and decision records at the repo root: [PROJECT_STATUS.md](PROJECT_STATUS.md),
+  [CHANGELOG.md](CHANGELOG.md), [DECISIONS.md](DECISIONS.md), and
+  [TODO.md](TODO.md).
+
+## Principles
+
+- **Non-destructive**: input files are never modified or moved; every render
+  is written to `output/`, and existing outputs are never overwritten (D-003).
+- **Fixed tool surface**: no unrestricted shell execution over MCP. The
+  server runs a known set of operations, nothing else.
+- **Path safety**: every file argument is resolved and confined to the
+  project; traversal (`..`), absolute escapes, and symlink escapes are
+  rejected (D-005). Writes happen only under `output/`.
+- **Minimal dependencies**: one direct pip package (`mcp`); FFmpeg/ffprobe
+  are external binaries, launched as argv lists with `shell=False`.
+- **Structured errors**: tool failures surface as MCP tool errors with an
+  `is_error` flag and actionable detail (stderr tail, validation list),
+  never silent success (D-011).
+- **Traceable state**: the markdown progress files at the repo root
+  (`PROJECT_STATUS.md`, `CHANGELOG.md`, `DECISIONS.md`, `TODO.md`) are the
+  source of truth and are updated after every significant task.
 
 ## Status
 
-See `PROJECT_STATUS.md` for the live milestone state and verified environment.
+- All planned tool milestones have been delivered; the latest is the extended
+  effects set (D-025).
+- **44 tools** registered across 9 groups.
+- Test suite: **323 passed, 1 skipped** (see [PROJECT_STATUS.md](PROJECT_STATUS.md)
+  for the live milestone state and the verified environment).
+- Still pending: M5.2 placement test coverage and the M5 end-to-end
+  integration test.
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE) for the full text.
