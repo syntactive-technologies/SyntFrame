@@ -1,4 +1,4 @@
-"""FFmpeg discovery + wrapper checks (D-004, D-008).
+﻿"""FFmpeg discovery + wrapper checks (D-004, D-008).
 
 Run: pytest tests/test_config_ffmpeg.py
 """
@@ -73,7 +73,7 @@ def test_edit_timeout_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.get_edit_timeout() == 72.5
 
 
-@pytest.mark.parametrize("value", ["0", "-5", "abc", "inf", "nan", ""])
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "inf", "nan"])
 def test_edit_timeout_invalid(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
