@@ -1,6 +1,7 @@
 """Effect tools (M4+): extract_thumbnail, preview_frames, apply_color,
 set_volume, fade, scale_video, crop_video, apply_blur, apply_sharpen,
-combine_effects.
+set_speed, rotate_video, flip_video, letterbox_video, apply_vignette,
+apply_color_temperature, normalize_loudness, add_echo, combine_effects.
 
 Every tool renders into ``output/`` only and never overwrites an existing file
 (DECISIONS.md D-003); inputs resolve through ``project.resolve_chain_input``
@@ -16,17 +17,24 @@ Render strategy (see DECISIONS.md D-013):
 * ``preview_frames`` extracts one frame per timestamp and tiles them into a
   single contact-sheet PNG via one ``xstack`` filtergraph — also no video
   re-encode (the graph output is capped at one frame);
-* ``apply_color`` (``eq`` filter), ``fade`` (``fade``/``afade`` filters),
-  ``scale_video`` (``scale`` filter), ``apply_blur`` (``gblur`` filter) and
-  ``apply_sharpen`` (``unsharp`` filter) re-encode video through an FFmpeg
-  filtergraph (libx264 CRF 18 + AAC 192k, ``-pix_fmt yuv420p`` for encoder
-  safety) while preserving any audio stream;
-* ``crop_video`` (``crop`` filter plus an optional ``scale`` rescale) joins
-  the re-encoding family; the crop box is validated against the probed frame
-  size before rendering;
-* ``set_volume`` stream-copies the video (``-c:v copy``) and re-encodes only
-  the audio (``volume`` filter + AAC), so a volume change never degrades the
-  picture.
+ * ``apply_color`` (``eq`` filter), ``fade`` (``fade``/``afade`` filters),
+   ``scale_video`` (``scale`` filter), ``apply_blur`` (``gblur`` filter) and
+   ``apply_sharpen`` (``unsharp`` filter), ``set_speed``
+   (``setpts``/``atempo``), ``rotate_video`` (``transpose``),
+   ``flip_video`` (``hflip``/``vflip``), ``letterbox_video`` (``pad``),
+   ``apply_vignette`` (``vignette``) and ``apply_color_temperature``
+   (``colortemperature``) re-encode video through an FFmpeg filtergraph
+   (libx264 CRF 18 + AAC 192k, ``-pix_fmt yuv420p`` for encoder safety)
+   while preserving any audio stream;
+ * ``crop_video`` (``crop`` filter plus an optional ``scale`` rescale) joins
+   the re-encoding family; the crop box is validated against the probed frame
+   size before rendering;
+ * ``set_volume`` stream-copies the video (``-c:v copy``) and re-encodes only
+   the audio (``volume`` filter + AAC), so a volume change never degrades the
+   picture;
+ * ``normalize_loudness`` (``loudnorm`` filter) and ``add_echo``
+   (``aecho`` filter) are audio-only: the video stream is stream-copied
+   (``-c:v copy``) and only the audio is re-encoded (AAC 192k).
 """
 
 from __future__ import annotations
@@ -118,7 +126,9 @@ def _scale_filter(width: int | None, height: int | None) -> str:
 # tools so the filter syntax and value ranges stay defined in one place.
 
 _EFFECT_TYPES: tuple[str, ...] = (
-    "color", "fade", "scale", "volume", "blur", "sharpen"
+    "color", "fade", "scale", "volume", "blur", "sharpen",
+    "speed", "rotate", "flip", "letterbox", "vignette",
+    "colortemperature", "loudnorm", "echo",
 )
 
 
@@ -213,6 +223,224 @@ def _build_sharpen_filter(spec: dict[str, Any]) -> str:
     # Fixed 5x5 luma kernel (FFmpeg's unsharp defaults), luma only:
     # sharpening chroma would add color fringing around edges.
     return f"unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount={amount}"
+
+
+# Speed factor: 0.1 (ten times slower) to 10 (ten times faster). atempo only
+# accepts [0.5, 2.0], so factors outside that window are decomposed into a
+# chain of atempo stages; the video timing uses setpts=PTS/factor.
+_SPEED_FACTOR_MIN = 0.1
+_SPEED_FACTOR_MAX = 10.0
+
+
+def _check_speed_factor(name: str, value: Any) -> float:
+    try:
+        factor = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, factor)
+    if not _SPEED_FACTOR_MIN <= factor <= _SPEED_FACTOR_MAX:
+        raise ToolError(f"{name} must be between 0.1 and 10, got {value}")
+    return factor
+
+
+def _atempo_chain(factor: float) -> list[str]:
+    """Decompose *factor* into atempo stages, each within [0.5, 2.0]
+    (atempo's range); an identity remainder is dropped."""
+    stages: list[float] = []
+    remaining = factor
+    while remaining > 2.0:
+        stages.append(2.0)
+        remaining /= 2.0
+    while remaining < 0.5:
+        stages.append(0.5)
+        remaining /= 0.5
+    if not math.isclose(remaining, 1.0):
+        stages.append(remaining)
+    return [f"atempo={stage:g}" for stage in stages]
+
+
+def _check_rotate_angle(name: str, value: Any) -> int:
+    if isinstance(value, bool):
+        raise ToolError(f"{name} must be one of 90, 180, 270, got {value!r}")
+    try:
+        angle = int(value)
+    except (TypeError, ValueError):
+        raise ToolError(
+            f"{name} must be one of 90, 180, 270, got {value!r}"
+        ) from None
+    if angle != value or angle not in (90, 180, 270):
+        raise ToolError(f"{name} must be one of 90, 180, 270, got {value!r}")
+    return angle
+
+
+def _rotate_filters(angle: int) -> list[str]:
+    """transpose filters for a right-angle rotation: 90 and 270 swap width
+    and height; 180 is two consecutive 90-degree turns."""
+    if angle == 90:
+        return ["transpose=1"]
+    if angle == 270:
+        return ["transpose=3"]
+    return ["transpose=2", "transpose=2"]
+
+
+def _check_flip_flag(name: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ToolError(f"{name} must be a boolean, got {value!r}")
+    return value
+
+
+def _flip_filters(horizontal: bool, vertical: bool) -> list[str]:
+    if not horizontal and not vertical:
+        raise ToolError(
+            "flip effect needs at least one of horizontal or vertical"
+        )
+    filters: list[str] = []
+    if horizontal:
+        filters.append("hflip")
+    if vertical:
+        filters.append("vflip")
+    return filters
+
+
+def _letterbox_targets(
+    width: int | None,
+    height: int | None,
+    src_width: int,
+    src_height: int,
+) -> tuple[int, int]:
+    """Resolve the target frame: the missing dimension follows the source
+    aspect ratio, both dimensions are forced even for yuv420p, and the frame
+    must be at least the source size in every dimension (letterbox only adds
+    black bars, it never crops)."""
+    if width is None:
+        width = round(height * src_width / src_height)
+    elif height is None:
+        height = round(width * src_height / src_width)
+    frame_width = max(2, width // 2 * 2)
+    frame_height = max(2, height // 2 * 2)
+    if frame_width < src_width or frame_height < src_height:
+        raise ToolError(
+            f"letterbox only adds black bars: target {frame_width}x"
+            f"{frame_height} is smaller than the source {src_width}x"
+            f"{src_height}"
+        )
+    return frame_width, frame_height
+
+
+def _letterbox_frame(
+    width: int | None,
+    height: int | None,
+    summary: dict[str, Any],
+) -> tuple[int, int]:
+    if width is None and height is None:
+        raise ToolError("letterbox needs at least one of width or height")
+    if not summary["video"]:
+        raise ToolError(
+            "letterbox needs a video stream to compute the target frame"
+        )
+    return _letterbox_targets(
+        width,
+        height,
+        int(summary["video"][0]["width"]),
+        int(summary["video"][0]["height"]),
+    )
+
+
+def _build_letterbox_filter(
+    spec: dict[str, Any], summary: dict[str, Any]
+) -> str:
+    width = _as_dimension("letterbox.width", spec.get("width"))
+    height = _as_dimension("letterbox.height", spec.get("height"))
+    frame_width, frame_height = _letterbox_frame(width, height, summary)
+    return (
+        f"pad={frame_width}:{frame_height}:"
+        f"(ow-iw)/2:(oh-ih)/2:color=black"
+    )
+
+
+def _check_vignette_angle(name: str, value: Any) -> float:
+    try:
+        angle = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, angle)
+    if not 0 < angle <= math.pi:
+        raise ToolError(
+            f"{name} must be a positive angle in radians up to pi, got "
+            f"{value}"
+        )
+    return angle
+
+
+def _build_vignette_filter(spec: dict[str, Any]) -> str:
+    angle = _check_vignette_angle(
+        "vignette.angle", spec.get("angle", math.pi / 5)
+    )
+    return f"vignette=angle={angle}"
+
+
+_TEMPERATURE_MIN = 1000.0
+_TEMPERATURE_MAX = 40000.0
+
+
+def _check_temperature(name: str, value: Any) -> float:
+    try:
+        kelvin = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, kelvin)
+    if not _TEMPERATURE_MIN <= kelvin <= _TEMPERATURE_MAX:
+        raise ToolError(
+            f"{name} must be between 1000 and 40000 kelvin, got {value}"
+        )
+    return kelvin
+
+
+def _build_temperature_filter(spec: dict[str, Any]) -> str:
+    kelvin = _check_temperature(
+        "colortemperature.temperature", spec.get("temperature", 6500.0)
+    )
+    return f"colortemperature=temperature={kelvin:g}"
+
+
+def _check_echo_delay(name: str, value: Any) -> int:
+    if isinstance(value, bool):
+        raise ToolError(f"{name} must be an integer, got {value!r}")
+    try:
+        delay = int(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be an integer, got {value!r}") from None
+    if delay != value or not 1 <= delay <= 10000:
+        raise ToolError(
+            f"{name} must be between 1 and 10000 ms, got {value!r}"
+        )
+    return delay
+
+
+def _check_echo_decay(name: str, value: Any) -> float:
+    try:
+        decay = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, decay)
+    if not 0 < decay <= 1:
+        raise ToolError(f"{name} must be > 0 and <= 1, got {value!r}")
+    return decay
+
+
+def _build_echo_filter(spec: dict[str, Any]) -> str:
+    in_delay = _check_echo_delay(
+        "echo.in_delay_ms", spec.get("in_delay_ms", 800)
+    )
+    decay = _check_echo_decay("echo.decay", spec.get("decay", 0.88))
+    out_delay = _check_echo_delay(
+        "echo.out_delay_ms", spec.get("out_delay_ms", 60)
+    )
+    out_decay = _check_echo_decay("echo.out_decay", spec.get("out_decay", 0.4))
+    return (
+        f"aecho=delays='{in_delay},{out_delay}'"
+        f":decays='{decay:g},{out_decay:g}'"
+    )
 
 
 def register(server: MCPServer) -> None:
@@ -773,6 +1001,380 @@ def register(server: MCPServer) -> None:
         return result
 
     @server.tool(
+        name="set_speed",
+        title="Change playback speed",
+        description=(
+            "Change the playback speed of an input video and render into "
+            "output/. 'factor' is the speed multiplier: 1.0 keeps the "
+            "duration, 2.0 is twice as fast, 0.5 is twice as slow (must be "
+            "between 0.1 and 10). Video timing uses setpts=PTS/factor; the "
+            "audio uses a chain of atempo stages (each within [0.5, 2.0]). "
+            "The video is re-encoded (libx264 CRF 18 + AAC 192k) and any "
+            "audio stream is preserved; the output duration is roughly the "
+            "input duration divided by the factor. Inputs must live under "
+            "input/footage/ or input/resources/<category>/. Output is a "
+            "bare filename inside output/ (default: <input stem>_speed.mp4) "
+            "and is never overwritten."
+        ),
+    )
+    def set_speed(
+        input: str,
+        factor: float,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        speed = _check_speed_factor("factor", factor)
+        summary = _probe_summary(resolved)
+        has_audio = bool(summary["audio"])
+        applies = not math.isclose(speed, 1.0)
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "speed")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+        ]
+        if applies:
+            argv += ["-vf", f"setpts=PTS/{speed:g}"]
+        argv += ["-map", "0:v:0", "-map", "0:a:0?"]
+        if applies and has_audio:
+            chain = _atempo_chain(speed)
+            if chain:
+                argv += ["-af", ",".join(chain)]
+        argv += [
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="set_speed")
+        result["factor"] = speed
+        return result
+
+    @server.tool(
+        name="rotate_video",
+        title="Rotate video",
+        description=(
+            "Rotate an input video by a right angle and render into "
+            "output/. 'angle' must be 90, 180 or 270 degrees; 90 and 270 "
+            "swap width and height. The video is re-encoded (libx264 CRF 18 "
+            "+ AAC 192k) and any audio stream is preserved. Inputs must "
+            "live under input/footage/ or input/resources/<category>/. "
+            "Output is a bare filename inside output/ (default: <input "
+            "stem>_rotated.mp4) and is never overwritten."
+        ),
+    )
+    def rotate_video(
+        input: str,
+        angle: int,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        rotation = _check_rotate_angle("angle", angle)
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "rotated")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", ",".join(_rotate_filters(rotation)),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="rotate_video")
+        result["angle"] = rotation
+        return result
+
+    @server.tool(
+        name="flip_video",
+        title="Flip video",
+        description=(
+            "Mirror an input video and render into output/. 'horizontal' "
+            "mirrors left-to-right (FFmpeg hflip) and 'vertical' mirrors "
+            "top-to-bottom (vflip); at least one must be true. The video is "
+            "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
+            "is preserved. Inputs must live under input/footage/ or "
+            "input/resources/<category>/. Output is a bare filename inside "
+            "output/ (default: <input stem>_flipped.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def flip_video(
+        input: str,
+        horizontal: bool = False,
+        vertical: bool = False,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        filters = _flip_filters(bool(horizontal), bool(vertical))
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "flipped")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", ",".join(filters),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="flip_video")
+        result["horizontal"] = bool(horizontal)
+        result["vertical"] = bool(vertical)
+        return result
+
+    @server.tool(
+        name="letterbox_video",
+        title="Letterbox video",
+        description=(
+            "Add black bars (letterbox or pillarbox) around an input video "
+            "and render into output/. Provide 'width' and/or 'height' in "
+            "pixels for the target frame (at least one; the missing "
+            "dimension is derived from the source aspect ratio). Target "
+            "dimensions are forced even for H.264, and the target must be "
+            "at least as large as the source in every dimension — "
+            "letterbox only adds black bars, it never crops. The video is "
+            "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
+            "is preserved. Inputs must live under input/footage/ or "
+            "input/resources/<category>/. Output is a bare filename inside "
+            "output/ (default: <input stem>_letterboxed.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def letterbox_video(
+        input: str,
+        width: int | None = None,
+        height: int | None = None,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        width_px = _as_dimension("width", width)
+        height_px = _as_dimension("height", height)
+        summary = _probe_summary(resolved)
+        frame_width, frame_height = _letterbox_frame(
+            width_px, height_px, summary
+        )
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "letterboxed")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", (
+                f"pad={frame_width}:{frame_height}:"
+                f"(ow-iw)/2:(oh-ih)/2:color=black"
+            ),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="letterbox_video")
+        result["frame"] = {"width": frame_width, "height": frame_height}
+        return result
+
+    @server.tool(
+        name="apply_vignette",
+        title="Apply vignette",
+        description=(
+            "Darken the corners of an input video (FFmpeg vignette) and "
+            "render into output/. 'angle' is the vignette angle in radians "
+            "(must be > 0 and <= pi; default pi/5, pass null for the "
+            "default). The video is re-encoded (libx264 CRF 18 + AAC 192k) "
+            "and any audio stream is preserved. Inputs must live under "
+            "input/footage/ or input/resources/<category>/. Output is a "
+            "bare filename inside output/ (default: <input "
+            "stem>_vignette.mp4) and is never overwritten."
+        ),
+    )
+    def apply_vignette(
+        input: str,
+        angle: float | None = None,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        if angle is None:
+            strength = math.pi / 5
+        else:
+            strength = _check_vignette_angle("angle", angle)
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "vignette")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", f"vignette=angle={strength}",
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="apply_vignette")
+        result["angle"] = strength
+        return result
+
+    @server.tool(
+        name="apply_color_temperature",
+        title="Adjust color temperature",
+        description=(
+            "Shift the color temperature of an input video (FFmpeg "
+            "colortemperature) and render into output/. 'temperature' is "
+            "the target color temperature in kelvin (must be between 1000 "
+            "and 40000; default 6500 is roughly neutral — lower values "
+            "warm the image, higher values cool it; pass null for the "
+            "default). The video is re-encoded (libx264 CRF 18 + AAC 192k) "
+            "and any audio stream is preserved. Inputs must live under "
+            "input/footage/ or input/resources/<category>/. Output is a "
+            "bare filename inside output/ (default: <input "
+            "stem>_color_temp.mp4) and is never overwritten."
+        ),
+    )
+    def apply_color_temperature(
+        input: str,
+        temperature: float | None = None,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        if temperature is None:
+            kelvin = 6500.0
+        else:
+            kelvin = _check_temperature("temperature", temperature)
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "color_temp")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", f"colortemperature=temperature={kelvin:g}",
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(
+            resolved, out_path, tool="apply_color_temperature"
+        )
+        result["temperature"] = kelvin
+        return result
+
+    @server.tool(
+        name="normalize_loudness",
+        title="Normalize loudness",
+        description=(
+            "Normalize the loudness of an input video's audio (FFmpeg "
+            "loudnorm) and render into output/. The video stream is "
+            "stream-copied (-c:v copy) and only the audio is re-encoded "
+            "(AAC 192k); the input must contain an audio stream. Inputs "
+            "must live under input/footage/ or "
+            "input/resources/<category>/. Output is a bare filename inside "
+            "output/ (default: <input stem>_loudnorm.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def normalize_loudness(
+        input: str,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        summary = _probe_summary(resolved)
+        if not summary["audio"]:
+            raise ToolError(
+                f"{input!r} has no audio stream; normalize_loudness needs "
+                "an audio track"
+            )
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "loudnorm")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy",
+            "-af", "loudnorm",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        return _render_result(resolved, out_path, tool="normalize_loudness")
+
+    @server.tool(
+        name="add_echo",
+        title="Add echo",
+        description=(
+            "Add an echo to an input video's audio (FFmpeg aecho) and "
+            "render into output/. 'in_delay_ms' (default 800) and "
+            "'out_delay_ms' (default 60) are the echo delays in ms (1-"
+            "10000); 'decay' (default 0.88) and 'out_decay' (default 0.4) "
+            "are the reflection intensities (must be > 0 and <= 1). The "
+            "video stream is stream-copied (-c:v copy) and only the audio "
+            "is re-encoded (AAC 192k); the input must contain an audio "
+            "stream. Inputs must live under input/footage/ or "
+            "input/resources/<category>/. Output is a bare filename inside "
+            "output/ (default: <input stem>_echo.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def add_echo(
+        input: str,
+        in_delay_ms: int = 800,
+        decay: float = 0.88,
+        out_delay_ms: int = 60,
+        out_decay: float = 0.4,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        in_delay = _check_echo_delay("in_delay_ms", in_delay_ms)
+        decay_value = _check_echo_decay("decay", decay)
+        out_delay = _check_echo_delay("out_delay_ms", out_delay_ms)
+        out_decay_value = _check_echo_decay("out_decay", out_decay)
+        summary = _probe_summary(resolved)
+        if not summary["audio"]:
+            raise ToolError(
+                f"{input!r} has no audio stream; add_echo needs an audio "
+                "track"
+            )
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "echo")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy",
+            "-af", (
+                f"aecho=delays='{in_delay},{out_delay}'"
+                f":decays='{decay_value:g},{out_decay_value:g}'"
+            ),
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="add_echo")
+        result.update(
+            in_delay_ms=in_delay,
+            decay=decay_value,
+            out_delay_ms=out_delay,
+            out_decay=out_decay_value,
+        )
+        return result
+
+    @server.tool(
         name="combine_effects",
         title="Combine multiple effects",
         description=(
@@ -786,7 +1388,17 @@ def register(server: MCPServer) -> None:
             "aspect ratio); "
             "volume (multiplier >= 0, audio only); "
             "blur (sigma in pixels, > 0 and <= 100, default 5); "
-            "sharpen (amount > 0 and <= 5, default 1). The result is "
+            "sharpen (amount > 0 and <= 5, default 1); "
+            "speed (factor 0.1-10; audio uses an atempo chain); "
+            "rotate (angle 90/180/270); "
+            "flip (horizontal/vertical booleans, at least one true); "
+            "letterbox (width and/or height px; adds black bars, never "
+            "crops); "
+            "vignette (angle in radians, 0 < a <= pi, default pi/5); "
+            "colortemperature (kelvin 1000-40000, default 6500); "
+            "loudnorm (audio only); "
+            "echo (aecho delays in ms 1-10000 and decays 0-1, audio "
+            "only). The result is "
             "re-encoded once (libx264 CRF 18 + AAC 192k) with any audio "
             "preserved. Inputs must live under input/footage/ or "
             "input/resources/<category>/. "
@@ -841,6 +1453,47 @@ def register(server: MCPServer) -> None:
                 video_filters.append(_build_blur_filter(spec))
             elif kind == "sharpen":
                 video_filters.append(_build_sharpen_filter(spec))
+            elif kind == "speed":
+                factor = _check_speed_factor(
+                    "speed.factor", spec.get("factor", 1.0)
+                )
+                if not math.isclose(factor, 1.0):
+                    video_filters.append(f"setpts=PTS/{factor:g}")
+                    if has_audio:
+                        audio_filters.extend(_atempo_chain(factor))
+            elif kind == "rotate":
+                rotation = _check_rotate_angle(
+                    "rotate.angle", spec.get("angle")
+                )
+                video_filters.extend(_rotate_filters(rotation))
+            elif kind == "flip":
+                horizontal = _check_flip_flag(
+                    "flip.horizontal", spec.get("horizontal", False)
+                )
+                vertical = _check_flip_flag(
+                    "flip.vertical", spec.get("vertical", False)
+                )
+                video_filters.extend(_flip_filters(horizontal, vertical))
+            elif kind == "letterbox":
+                video_filters.append(_build_letterbox_filter(spec, summary))
+            elif kind == "vignette":
+                video_filters.append(_build_vignette_filter(spec))
+            elif kind == "colortemperature":
+                video_filters.append(_build_temperature_filter(spec))
+            elif kind == "loudnorm":
+                if not has_audio:
+                    raise ToolError(
+                        f"effects[{index}] (loudnorm) needs an audio "
+                        f"stream, but {input!r} has none"
+                    )
+                audio_filters.append("loudnorm")
+            elif kind == "echo":
+                if not has_audio:
+                    raise ToolError(
+                        f"effects[{index}] (echo) needs an audio stream, "
+                        f"but {input!r} has none"
+                    )
+                audio_filters.append(_build_echo_filter(spec))
             elif kind == "fade":
                 fade_in = float(spec.get("fade_in", 0.0))
                 fade_out = float(spec.get("fade_out", 0.0))

@@ -409,3 +409,77 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   filter, the full error surface, and input immutability (D-004);
   `MCP_TOOLS.md`, `ARCHITECTURE.md`, the root `README.md`, and `USAGE.md`
   all list it and update the tool count to 36.
+
+## D-025 — Eight additional video effects + expanded `combine_effects` (44 tools total)
+
+- **Context:** the effect catalog (D-012's `effects.py`) covered color,
+  volume, fade, scale, blur, sharpen — but not the everyday motion and
+  framing effects: speed changes, rotation, mirroring, letterboxing,
+  vignetting, white-balance (color temperature), loudness normalization, and
+  echo. Each was a one-filter (or one-filter-plus-audio) job for FFmpeg, and
+  the natural home for them is the existing `combine_effects` extension
+  pattern rather than a new module.
+- **Decision:** eight new tools in `tools/effects.py`, registered between
+  `apply_sharpen` and `combine_effects` (44 tools total). All follow the
+  established contract — bare-filename `output/` targets (D-003), path
+  containment (D-005), bounded `is_error` validation messages (D-011),
+  libx264 CRF 18 + AAC 192k re-encode (`_VIDEO_ARGS`/`_AUDIO_ARGS`),
+  per-tool default output names (`<stem>_speed`, `_rotated`, `_flipped`,
+  `_letterboxed`, `_vignette`, `_color_temp`, `_loudnorm`, `_echo`).
+  - `set_speed(input, factor, output_name?)` — 0.1 <= factor <= 10; a
+    factor within rounding of 1.0 adds no filters (passthrough); otherwise
+    `setpts=PTS/<factor>` plus an `atempo` chain (FFmpeg caps one stage at
+    2.0, so factors above 2.0 chain stages) when the input has an audio
+    track. Returns `factor`.
+  - `rotate_video(input, angle, output_name?)` — angle restricted to
+    90/180/270, mapped to `transpose=1`, `transpose=2,transpose=2`,
+    `transpose=3` respectively (arbitrary angles would need `rotate` with
+    letterboxing; out of scope). Returns `angle`.
+  - `flip_video(input, horizontal?, vertical?, output_name?)` — `hflip` /
+    `vflip`; at least one direction required ("at least one of horizontal
+    or vertical"). Returns both flags.
+  - `letterbox_video(input, width?, height?, output_name?)` — adds black
+    bars only: the target must be >= the source frame in the given
+    dimension(s) ("only adds black bars"); a missing dimension is derived
+    from the source aspect ratio (even-rounded), so `letterbox_video(inp,
+    width=1280)` on a 16:9 source yields 1280x720; centered `pad` with
+    black. Returns `frame: {width, height}`.
+  - `apply_vignette(input, angle?, output_name?)` — `vignette=angle=<a>`,
+    0 < a <= pi (default pi/5). Returns `angle`.
+  - `apply_color_temperature(input, temperature?, output_name?)` —
+    `colortemperature=temperature=<K>`, 1000–40000 K (default 6500
+    neutral). Returns `temperature`.
+  - `normalize_loudness(input, output_name?)` — `-af loudnorm -c:v copy`
+    (single-pass EBU R128 loudness normalization; the video stream is
+    copied, not re-encoded); refuses inputs without an audio track
+    ("needs an audio track").
+  - `add_echo(input, in_delay_ms?, decay?, out_delay_ms?, out_decay?,
+    output_name?)` — `aecho=delays='<in>,<out>':decays='<in>,<out>'` using
+    the named-option API (positional `aecho` args are ambiguous in newer
+    FFmpeg); delays are 1–10000 ms integers, decays in (0, 1]; `-c:v copy`
+    + AAC 192k; needs an audio track. Returns the four echo parameters.
+  - `combine_effects` now accepts all eight as spec types — 14 types total
+    (`color`, `fade`, `scale`, `volume`, `blur`, `sharpen`, `speed`,
+    `rotate`, `flip`, `letterbox`, `vignette`, `color_temperature`,
+    `loudnorm`, `echo`) — with unknown types rejected against the joined
+    list; when no video filter applies (e.g. `volume`-only) the video
+    stream is copied, and `loudnorm` / `echo` / `volume` raise
+    `effects[i] (<kind>) needs an audio stream` on audio-less inputs.
+  - Validation messages name the parameter and its bounds
+    ("factor must be between 0.1 and 10", "angle must be one of 90, 180,
+    270", "temperature must be between 1000 and 40000 kelvin", …); Pydantic
+    lax coercion still converts numeric strings, so the custom validators
+    only see the types they reject.
+- **Consequences:** the everyday effect set is now one tool call away and
+  fully combinable in one render (e.g. `speed` + `vignette` + `loudnorm`
+  without intermediate files); `combine_effects` remains the single
+  multi-effect entry point and its type list is the source of truth for
+  what exists. Scope stays deliberate: no arbitrary-angle rotation, no
+  two-pass loudnorm, no per-caption effects (reserved key, D-012) — each
+  has a place in a later, dedicated decision. `tests/test_new_effects.py`
+  pins validation bounds, no-audio rejections, no-overwrite behavior,
+  per-tool return payloads, and the new `combine_effects` spec types —
+  80/80, full suite 323 passed + 1 skipped. `MCP_TOOLS.md` and
+  `ARCHITECTURE.md` are updated (tool tables, ordering, the 14-type list,
+  the `effects.py` tree comment); root `PROJECT_STATUS.md`, `CHANGELOG.md`,
+  and `TODO.md` carry the 44-tool count and the milestone entry.

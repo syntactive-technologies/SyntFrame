@@ -156,6 +156,38 @@ versioning follows semantic versioning once the first release is cut.
    overwrite (D-003). New tests: `tests/test_overlay_video.py` (filter-graph
    shape for every position/sizing/timing/audio mode, fps filter, full error
    surface, input immutability). Server tool count is now 36.
+- **Extended effects (D-025):** eight new render effects in
+   `src/video_editor/tools/effects.py`, registered between `apply_sharpen`
+   and `combine_effects`:
+   - `set_speed(input, factor, output_name?)` — 0.1 <= factor <= 10;
+     `factor` ≈ 1.0 is a no-op passthrough, else `setpts=PTS/<factor>` plus
+     an `atempo` chain (<= 2.0 per stage) when the input has audio.
+   - `rotate_video(input, angle, output_name?)` — angle one of 90/180/270 →
+     FFmpeg `transpose` (90 → `transpose=1`, 270 → `transpose=3`, 180 →
+     `transpose=2,transpose=2`).
+   - `flip_video(input, horizontal?, vertical?, output_name?)` — `hflip` /
+     `vflip`; at least one direction required.
+   - `letterbox_video(input, width?, height?, output_name?)` — adds black
+     bars only (target must be >= source frame); a missing dimension is
+     derived from the source aspect (even-rounded); centered `pad`.
+   - `apply_vignette(input, angle?, output_name?)` —
+     `vignette=angle=<a>`, 0 < a <= pi (default pi/5).
+   - `apply_color_temperature(input, temperature?, output_name?)` —
+     `colortemperature=temperature=<K>`, 1000 <= K <= 40000 (default 6500).
+   - `normalize_loudness(input, output_name?)` — `-af loudnorm -c:v copy`;
+     refused for inputs without an audio track.
+   - `add_echo(input, in_delay_ms?, decay?, out_delay_ms?, out_decay?,
+     output_name?)` — `aecho=delays='<in>,<out>':decays='<in>,<out>'`
+     (named-option API; delays 1–10000 ms integers, decays (0, 1]);
+     `-c:v copy` + AAC 192k; needs an audio track.
+   All eight also work inside `combine_effects` as `speed` / `rotate` /
+   `flip` / `letterbox` / `vignette` / `color_temperature` / `loudnorm` /
+   `echo` spec objects (14 types total); unknown types are rejected with the
+   full list. `combine_effects` stream-copies the video when no video filter
+   applies and raises `effects[i] (<kind>) needs an audio stream` for
+   `loudnorm` / `echo` / `volume` on audio-less inputs. New tests:
+   `tests/test_new_effects.py` — **80/80 passed**; full suite re-run green:
+   **323 passed + 1 skipped**. Server tool count is now 44.
 
 ### Verified
 

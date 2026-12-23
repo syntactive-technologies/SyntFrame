@@ -64,7 +64,10 @@ src/video_editor/
     ├── editing.py     # trim_video, concatenate_videos (M4)
     ├── effects.py     # extract_thumbnail, preview_frames, apply_color,
     │                  # set_volume, fade, scale_video, crop_video,
-    │                  # apply_blur, apply_sharpen, combine_effects
+    │                  # apply_blur, apply_sharpen, set_speed, rotate_video,
+    │                  # flip_video, letterbox_video, apply_vignette,
+    │                  # apply_color_temperature, normalize_loudness,
+    │                  # add_echo, combine_effects (D-025)
     ├── outputs.py     # list_output_files, get_output_info, delete_output,
     │                  # rename_output (M4)
     ├── captions.py    # add_captions (drawtext burn-in)

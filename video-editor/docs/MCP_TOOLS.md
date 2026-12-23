@@ -1,11 +1,13 @@
 # MCP Tools Reference
 
-All 36 tools are **implemented** and registered by `create_server()`
+All 44 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
 `apply_color`, `set_volume`, `fade`, `scale_video`, `crop_video`,
-`apply_blur`, `apply_sharpen`, `combine_effects` (effects),
+`apply_blur`, `apply_sharpen`, `set_speed`, `rotate_video`, `flip_video`,
+`letterbox_video`, `apply_vignette`, `apply_color_temperature`,
+`normalize_loudness`, `add_echo`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`
 (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
@@ -324,6 +326,170 @@ sharpen strength applied.
 **Errors:** invalid `amount`; output name invalid or already exists; FFmpeg
 failure.
 
+### `set_speed`
+
+Change the playback speed (video via `setpts=PTS/factor`; audio via a chain
+of `atempo` stages, each within `[0.5, 2.0]`).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `factor` | number | Speed multiplier: `1.0` keeps the duration, `2.0` is twice as fast, `0.5` twice as slow. Must be between `0.1` and `10`. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_speed.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+when `factor` is exactly `1.0` no video/audio filter is applied at all.
+Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `factor` — the
+speed multiplier applied.
+
+**Errors:** `factor` out of range; output name invalid or already exists;
+FFmpeg failure.
+
+### `rotate_video`
+
+Rotate by a right angle (`transpose`/`transpose=3`; 90 and 270 swap width and
+height).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `angle` | integer | Must be one of `90`, `180`, `270` degrees. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_rotated.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `angle` — the
+rotation applied.
+
+**Errors:** `angle` not one of `90`, `180`, `270`; output name invalid or
+already exists; FFmpeg failure.
+
+### `flip_video`
+
+Mirror the frame horizontally (`hflip`) and/or vertically (`vflip`).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `horizontal` | boolean | Optional; mirror left-to-right (default `false`). |
+| `vertical` | boolean | Optional; mirror top-to-bottom (default `false`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_flipped.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+at least one of `horizontal`/`vertical` must be true. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `horizontal` and
+`vertical` — the flips applied.
+
+**Errors:** both flip flags false; output name invalid or already exists;
+FFmpeg failure.
+
+### `letterbox_video`
+
+Add black bars (letterbox or pillarbox) with a centered `pad` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `width` | integer | Optional; target frame width in px (at least one of `width`/`height`; the missing dimension is derived from the source aspect ratio, rounded even). |
+| `height` | integer | Optional; target frame height in px. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_letterboxed.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+target dimensions are forced even for H.264; the target must be at least as
+large as the source in every dimension (letterbox only adds black bars, it
+never crops). Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `frame` —
+`{width, height}`, the target frame applied.
+
+**Errors:** neither dimension given; target smaller than the source in some
+dimension; no video stream; output name invalid or already exists; FFmpeg
+failure.
+
+### `apply_vignette`
+
+Darken the corners with the `vignette` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `angle` | number | Optional; vignette angle in radians, `> 0` and `<= pi` (default `pi/5`; `null` uses the default). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_vignette.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `angle` — the
+vignette angle applied.
+
+**Errors:** invalid `angle`; output name invalid or already exists; FFmpeg
+failure.
+
+### `apply_color_temperature`
+
+Shift the color temperature with the `colortemperature` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `temperature` | number | Optional; target color temperature in kelvin, `1000`–`40000` (default `6500`, roughly neutral — lower warms the image, higher cools it; `null` uses the default). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_color_temp.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `temperature` —
+the kelvin value applied.
+
+**Errors:** `temperature` out of range; output name invalid or already
+exists; FFmpeg failure.
+
+### `normalize_loudness`
+
+Normalize the loudness of the audio track with `loudnorm` (audio-only).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain an audio stream. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_loudnorm.mp4` (D-015). |
+
+Behavior: the video stream is stream-copied (`-c:v copy`); only the audio is
+re-encoded (AAC 192k). Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** no audio stream; output name invalid or already exists; FFmpeg
+failure.
+
+### `add_echo`
+
+Add an echo to the audio track (FFmpeg `aecho`, audio-only).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain an audio stream. |
+| `in_delay_ms` | integer | Primary echo delay in ms, `1`–`10000` (default `800`). |
+| `decay` | number | Primary reflection intensity, `> 0` and `<= 1` (default `0.88`). |
+| `out_delay_ms` | integer | Secondary echo delay in ms, `1`–`10000` (default `60`). |
+| `out_decay` | number | Secondary reflection intensity, `> 0` and `<= 1` (default `0.4`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_echo.mp4` (D-015). |
+
+Behavior: the video stream is stream-copied (`-c:v copy`); only the audio is
+re-encoded (AAC 192k). The two taps are emitted as
+`aecho=delays='<in>,<out>':decays='<decay>,<out_decay>'`. The echo tail
+extends the audio beyond the input's video duration by the largest delay.
+Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `in_delay_ms`,
+`decay`, `out_delay_ms`, `out_decay` — the echo parameters applied.
+
+**Errors:** delays out of range; decays out of range; no audio stream; output
+name invalid or already exists; FFmpeg failure.
+
 ### `combine_effects`
 
 Apply several effects to one input in a single render.
@@ -331,7 +497,7 @@ Apply several effects to one input in a single render.
 | Param | Type | Notes |
 | --- | --- | --- |
 | `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
-| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`). |
+| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`), `speed` (`factor 0.1–10`; audio uses an `atempo` chain), `rotate` (`angle` one of `90`/`180`/`270`), `flip` (`horizontal`/`vertical` booleans — at least one true), `letterbox` (`width` and/or `height` px; adds black bars, never crops), `vignette` (`angle` in radians, `0 < a <= pi`, default `pi/5`), `colortemperature` (`temperature` kelvin `1000`–`40000`, default `6500`), `loudnorm` (audio only), `echo` (`in_delay_ms`/`out_delay_ms` `1`–`10000`, `decay`/`out_decay` `> 0` and `<= 1`; audio only). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_combined.mp4` (D-015). |
 
 Behavior: effects are applied in the given order and joined into one FFmpeg
@@ -343,8 +509,9 @@ video stream is stream-copied. Refuses to overwrite.
 the list of applied effect types, in order.
 
 **Errors:** empty list; entries that are not objects or have a missing/unknown
-`type`; `volume` on an input without audio; fade durations outside the input's
-duration; output name invalid or already exists; FFmpeg failure.
+`type`; `volume`, `loudnorm`, or `echo` on an input without audio; fade
+durations outside the input's duration; output name invalid or already exists;
+FFmpeg failure.
 
 ---
 
