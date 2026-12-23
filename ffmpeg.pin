@@ -1,0 +1,18 @@
+# Pinned external FFmpeg build
+#
+# The video-editor server needs ffmpeg/ffprobe as external binaries (they are
+# NOT committed to this repo). This file records the exact build the project
+# is developed and tested against, so any machine can reproduce it:
+# download the URL, verify the SHA256, extract, and put bin/ on PATH
+# (or point the server at it with VIDEO_EDITOR_FFMPEG / VIDEO_EDITOR_FFPROBE).
+#
+# Update this file whenever the local ffmpeg build is replaced.
+
+name        = ffmpeg-git-full
+version     = 2026-12-21-git-2d91dece3c
+version_line = 2026-12-21-git-2d91dece3c-full_build-www.gyan.dev
+url         = https://www.gyan.dev/ffmpeg/builds/ffmpeg-git-full.7z
+sha256      = 76d3ef9540562d86149ccafca793b8f9c7e5c55d72b3f98fbb2a579ce21b8d67
+platform    = windows / x64 (static build, gyan.dev autobuild, gcc 16.2.0)
+updated     = 2026-12-23
+note        = test-suite re-run against this build pending

@@ -90,7 +90,8 @@ comment, for example `![](assets/demo/trim.gif)`.
    transitive requirements pinned for a reproducible install.
 3. Make sure `ffmpeg` and `ffprobe` are on PATH, or point the server at them
    with `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` environment
-   variables.
+   variables. The exact build we develop and test against (download URL +
+   SHA256) is pinned in [ffmpeg.pin](ffmpeg.pin).
 4. Drop source clips into `video-editor/input/footage/` and supporting assets
    (images, music, sound effects, fonts) into
    `video-editor/input/resources/<category>/`.
@@ -101,6 +102,7 @@ comment, for example `![](assets/demo/trim.gif)`.
 .
 ├── run_server.py               # entrypoint: stdio (default), --http, --stop
 ├── requirements.txt            # pip dependencies (direct: mcp)
+├── ffmpeg.pin                  # pinned FFmpeg build (URL + SHA256)
 ├── README.md
 ├── LICENSE                     # Apache 2.0
 ├── CHANGELOG.md                # notable changes
