@@ -4,8 +4,8 @@
 # the verified runtime environment is Windows (see README / PROJECT_STATUS.md).
 # Adding a Linux runner requires splitting Windows-only dependencies first.
 #
-# FFmpeg/ffprobe ship preinstalled on GitHub-hosted Windows runners; the
-# verification step below fails fast with a clear error if that changes.
+# GitHub-hosted Windows runners do not include FFmpeg, so install it explicitly
+# before verifying the toolchain.
 
 name: Tests
 
@@ -35,6 +35,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements.txt
+
+      - name: Install FFmpeg
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
 
       - name: Verify FFmpeg toolchain
         shell: pwsh
