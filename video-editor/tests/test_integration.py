@@ -298,7 +298,7 @@ def test_trim_end_beyond_duration(call_error, chain_clips) -> None:
     assert "beyond the input duration" in text, _first(text)
 
 
-def test_trim_refuses_overwrite(call, chain_clips) -> None:
+def test_trim_refuses_overwrite(call, call_error, chain_clips) -> None:
     # D-003: the first trim creates the file; the second must fail instead of
     # overwriting it.
     call(
@@ -429,12 +429,12 @@ def test_project_status_full_pass(call) -> None:
     assert inputs["footage"] >= 4 and inputs["total"] >= 4, inputs
 
     outputs = payload["outputs"]
-    paths = {item["path"] for item in outputs["files"]}
+    paths = {item["path"] for item in outputs}
     produced = {f"output/{name}" for name in PRODUCED_OUTPUTS}
     assert (
-        outputs["count"] == len(outputs["files"])
+        len(outputs) == len(paths)  # one entry per unique output path
         and produced <= paths
-        and all(item["size_bytes"] > 0 for item in outputs["files"])
+        and all(item["size_bytes"] > 0 for item in outputs)
     ), json.dumps(sorted(paths))
 
     datetime.fromisoformat(payload["generated_at"])  # raises if malformed

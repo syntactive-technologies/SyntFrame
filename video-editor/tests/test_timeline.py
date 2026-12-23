@@ -348,7 +348,8 @@ def test_build_refuses_overwrite(call_error, clips) -> None:
 def test_build_applies_source_trim(call, clips) -> None:
     # clip_5 is FIXTURE_A (25 fps, 2 s) with source_in_frame=10 and
     # source_out_frame=40: a 1.0 s segment, even though the file is 2 s.
-    # clip_1 + clip_4 are otherwise stream-copy compatible, so the trim must
+    # clip_5 + clip_4 (the same file) are otherwise stream-copy compatible,
+    # so the trim must
     # force the re-encode path (frame-accurate cuts cannot be stream-copied).
     added = call(
         "add_timeline_clip",
@@ -376,7 +377,7 @@ def test_build_applies_source_trim(call, clips) -> None:
         and payload["clip_ids"] == [added_id, "clip_4"]
         and payload["clips"][0]["source_in_frame"] == 10
         and payload["clips"][0]["source_out_frame"] == 40
-        and payload["clips"][1]["source_in_frame"] is None
+        and payload["clips"][1]["source_in_frame"] == 0
         and payload["clips"][1]["source_out_frame"] is None
         and duration is not None
         and 2.7 <= duration <= 3.3
