@@ -318,6 +318,7 @@ def _drawtext_filter(caption: dict[str, Any]) -> str:
     parts = [
         f"fontfile={_quote(caption['font'].as_posix())}",
         f"textfile={_quote(caption['text_path'].as_posix())}",
+        "expansion=none",
         f"fontsize={caption['size']}",
         f"fontcolor={_quote(caption['color'])}",
         f"borderw={caption['outline_width']}",

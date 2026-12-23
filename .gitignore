@@ -46,6 +46,7 @@ resources/
 projects/
 .registry/
 .registry-test/
+.acl-recovery/
 
 # ============================================================
 # Temporary files and development artifacts
