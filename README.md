@@ -70,7 +70,7 @@ video-editor/
 
 ## Tools
 
-**35 tools** are implemented (full specs in `docs/MCP_TOOLS.md`), registered
+**36 tools** are implemented (full specs in `docs/MCP_TOOLS.md`), registered
 in module order: inspection → editing → effects → outputs → captions →
 compose → analysis → registry → timeline.
 
@@ -97,6 +97,7 @@ compose → analysis → registry → timeline.
 | `rename_output` | Rename one output file |
 | `add_captions` | Burn styled subtitles into a video |
 | `compose_media` | Compose footage with images, music, and sound effects |
+| `overlay_video` | Picture-in-picture: overlay one video on another (position, size, timing, audio mode) |
 | `analyze_audio` | Analyze an audio track |
 | `register_asset` | Record a file (with lineage sources) in the asset registry |
 | `list_assets` | List registry entries, optionally filtered by kind/status |

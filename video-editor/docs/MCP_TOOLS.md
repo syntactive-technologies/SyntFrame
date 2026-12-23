@@ -1,14 +1,15 @@
 # MCP Tools Reference
 
-All 35 tools are **implemented** and registered by `create_server()`
+All 36 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
 `apply_color`, `set_volume`, `fade`, `scale_video`, `crop_video`,
 `apply_blur`, `apply_sharpen`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
-(M4 output), `add_captions` (captions), `compose_media` (composition), and
-`analyze_audio` (analysis), `register_asset`, `list_assets`, `get_asset_info`,
+(M4 output), `add_captions` (captions), `compose_media`, `overlay_video`
+(composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
+`get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
 `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
@@ -452,6 +453,42 @@ music is used), `sound_effect_count`, and `image_count`.
 video stream; invalid resource paths or layer specs; output name invalid or
 already exists; FFmpeg failure.
 
+### `overlay_video`
+
+Composite one video on top of another as picture-in-picture in a single FFmpeg
+render (one re-encode) — the video-on-video counterpart of `compose_media`'s
+image embed mode, which only accepts stills (D-024).
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `background` | string | *(required)* | The base clip. Must resolve under `input/footage/` or `input/resources/<category>/` (earlier renders under `output/` work too) and have a video stream. |
+| `overlay` | string | *(required)* | The picture-in-picture clip, also requiring a video stream. |
+| `position` | string | `top-right` | `top-left` / `top-right` / `bottom-left` / `bottom-right` / `center`. |
+| `width` | number | *(none)* | Overlay box width in pixels (whole number, >= 2); must not exceed the background frame width. Provide at most one of `width` or `scale`. |
+| `scale` | number | *(none)* | Overlay box width as a fraction of the background width (0 < scale <= 1). Provide at most one of `width` or `scale`. |
+| `margin` | number | `24` | Gap between the box and the frame edge, in whole pixels (>= 0). |
+| `start_time` | number | `0.0` | Seconds into the background where the overlay appears; must be inside the background's probed duration. |
+| `duration` | number | *(none)* | How long the overlay runs in seconds; when omitted it is the rest of the overlay clip. Always clamped so the window ends within the background's duration. |
+| `audio_mode` | string | `background` | `background` keeps the background's audio track; `mix` blends both tracks (the overlay track is delayed to its entry time); `overlay` keeps only the overlay's track (requires an audio stream); `none` drops audio. |
+| `output_name` | string | `<background stem>_overlay.mp4` | Optional; bare filename in `output/` (D-015). |
+
+Behavior: aspect ratio is always preserved (height is forced even for H.264);
+when the two clips' frame rates differ, the overlay is converted to the
+background's rate before compositing; inputs are only ever read (D-004);
+refuses to overwrite (D-003).
+
+**Returns:** the shared render result (see Conventions) plus `overlay`
+(project-relative), `position`, `width_px`, `margin`, `start_time`, `duration`
+(the effective window actually rendered), and `audio_mode`.
+
+**Errors:** input without a video stream (for either role); background duration
+could not be probed; unknown `position` or `audio_mode`; both `width` and
+`scale` given; `width` not a whole number, < 2, or wider than the background;
+`scale` outside (0, 1]; `margin` < 0; `start_time` < 0 or beyond the
+background's duration; `duration` <= 0 or ending after the background's
+duration; `audio_mode` `overlay` on an overlay without an audio stream; output
+name invalid or already exists; FFmpeg failure.
+
 ---
 
 ## Analysis
@@ -756,8 +793,8 @@ reads `"renders in output/ are kept"`.
   `<stem>_preview.png`, `<stem>_color.mp4`, `<stem>_volume.mp4`,
   `<stem>_fade.mp4`, `<stem>_scaled.mp4`, `<stem>_cropped.mp4`,
   `<stem>_blurred.mp4`, `<stem>_sharpened.mp4`, `<stem>_combined.mp4`,
-  `<stem>_captions.mp4`, `<stem>_composed.mp4`, `<project>_timeline.mp4` —
-  with no timestamps (D-015).
+  `<stem>_captions.mp4`, `<stem>_composed.mp4`, `<stem>_overlay.mp4`,
+  `<project>_timeline.mp4` — with no timestamps (D-015).
 - Tool errors carry a short human-readable message; the server log carries the
   FFmpeg stderr tail for diagnosis.
 - **Shared probe summary (D-014).** `get_media_info` and `get_output_info`

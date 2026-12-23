@@ -69,6 +69,7 @@ src/video_editor/
     │                  # rename_output (M4)
     ├── captions.py    # add_captions (drawtext burn-in)
     ├── compose_media.py # compose_media (music / SFX / image overlays)
+    ├── overlay_video.py # overlay_video (video-on-video PiP, D-024)
     ├── analysis.py    # analyze_audio
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)

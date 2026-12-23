@@ -159,8 +159,9 @@ Keep this endpoint on loopback for local testing. Do not expose it directly to t
 2. `get_media_info` — inspect durations, resolutions and codecs.
 3. `trim_video` — create clips from the useful segments.
 4. `concatenate_videos` — combine clips in story order.
-5. `list_output_files` / `get_output_info` — verify the result.
-6. `get_project_status` — check project state and FFmpeg availability.
+5. `overlay_video` — overlay a second video (e.g. a facecam) in a corner, if needed.
+6. `list_output_files` / `get_output_info` — verify the result.
+7. `get_project_status` — check project state and FFmpeg availability.
 
 See `MCP_TOOLS.md` for the full tool reference.
 

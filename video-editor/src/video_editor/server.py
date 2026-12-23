@@ -25,6 +25,7 @@ from .tools import (
     effects,
     inspection,
     outputs,
+    overlay_video,
     registry,
     timeline,
 )
@@ -54,6 +55,9 @@ SERVER_INSTRUCTIONS = (
     "Layer resources onto footage with compose_media (background music mixed "
     "or replacing the audio, sound effects on top, and full-screen or "
     "picture-in-picture image overlays in one render). "
+    "Overlay a second video on top of footage with overlay_video (picture-in-picture "
+    "corner or center placement, pixel width or proportional scale, entry time and "
+    "duration, and background/mix/overlay/none audio handling). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
     "and loudness profile of any input's audio track) to plan cuts to the beat. "
     "Track provenance with the asset registry: register_asset links a file to "
@@ -91,6 +95,7 @@ def create_server() -> MCPServer:
     outputs.register(server)
     captions.register(server)
     compose_media.register(server)
+    overlay_video.register(server)
     analysis.register(server)
     registry.register(server)
     timeline.register(server)

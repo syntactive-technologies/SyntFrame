@@ -372,3 +372,40 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   on the next run. `test_smoke_http_server.py` still passes: it spawns `--http`
   as a subprocess and stops it with `proc.terminate()`, not `--stop`, and the
   PID write can never take the server down.
+
+## D-024 — Video-on-video overlay: new `overlay_video` tool (36 tools total)
+
+- **Context:** `compose_media` can embed only *still images* over a video
+  (its image-layer mode) plus mix audio tracks; there was no way to composite
+  one video on top of another — the standard facecam / picture-in-picture
+  case. A full timeline-based PiP redesign was out of scope (the timeline
+  project, D-021/D-022, is the long-term compositing surface, but a single
+  deterministic tool covers the everyday need without waiting on it).
+- **Decision:** a dedicated `overlay_video` tool in
+  `tools/overlay_video.py`, registered right after `compose_media` (module
+  order in `server.py` unchanged for everything else; 36 tools total). It
+  composites one video clip over another in a single FFmpeg render (one
+  re-encode, so no cumulative generation loss): the overlay is trimmed to a
+  window, scaled to an explicit pixel width or a fraction of the background
+  width (aspect always preserved, default 30% width), placed at one of five
+  named positions with a pixel margin (default `top-right`, 24 px), shown
+  from `start_time` for `duration` seconds (clamped to the background's
+  probed duration and to the overlay's own duration), with frame-rate
+  conversion inserted when the two clips differ. `audio_mode` selects
+  `background` (default: keep the background's track), `mix` (both tracks,
+  the overlay's delayed to its entry time), `overlay` (only the overlay's
+  track, which then requires an audio stream), or `none`. Validation keeps
+  the project's bounded-error contract; default output is
+  `<background stem>_overlay.mp4`; inputs resolve under `input/` or `output/`
+  like every other tool (D-005, D-020). No new dependency — one more
+  `filter_complex` graph built on the shared `common.py` helpers.
+- **Consequences:** facecam-style PiP is available from any session without
+  a timeline project; `compose_media` is untouched (stills + audio remain
+  its job), so the two tools stay orthogonal. The overlay is a rectangular
+  box with no masking or chroma keying — deliberate scope limit; those need
+  a dedicated feature (or the timeline compositing surface) and are not
+  claimed here. `tests/test_overlay_video.py` pins the filter graph for
+  every position, sizing mode, timing window, audio mode, the frame-rate
+  filter, the full error surface, and input immutability (D-004);
+  `MCP_TOOLS.md`, `ARCHITECTURE.md`, the root `README.md`, and `USAGE.md`
+  all list it and update the tool count to 36.

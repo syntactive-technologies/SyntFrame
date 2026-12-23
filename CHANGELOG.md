@@ -135,6 +135,27 @@ versioning follows semantic versioning once the first release is cut.
   format automatically on load (clips placed back to back on the default
   video track). Dedicated test coverage for the three new tools is pending,
   as is an M5.2 verification run. Server tool count is now 35.
+- **Video-on-video overlay (D-024):** `overlay_video(background, overlay,
+   position?, width?, scale?, margin?, start_time?, duration?, audio_mode?,
+   output_name?)` in `tools/overlay_video.py` composites one video on top of
+   another as picture-in-picture in a single FFmpeg render (one re-encode) —
+   the facecam case `compose_media`'s image embed mode cannot cover (stills
+   only). The overlay is trimmed to a window, scaled to `width` (pixels,
+   >= 2) or `scale` (0 < scale <= 1, fraction of the background width;
+   default: 30%) with aspect ratio preserved, placed at `position`
+   (`top-left` / `top-right` (default) / `bottom-left` / `bottom-right` /
+   `center`) with a `margin` gap in pixels (default 24), shown from
+   `start_time` (default 0) for `duration` seconds (default: the rest of the
+   overlay clip), clamped to the background's probed duration; an `fps`
+   conversion is inserted when the two clips' frame rates differ.
+   `audio_mode`: `background` (default) keeps the background's audio, `mix`
+   blends both tracks (the overlay's delayed to its entry time), `overlay`
+   keeps only the overlay's track (requires an audio stream), `none` drops
+   audio. Inputs resolve under `input/` or earlier `output/` renders (D-005,
+   D-020); default output is `<background stem>_overlay.mp4`; refuses to
+   overwrite (D-003). New tests: `tests/test_overlay_video.py` (filter-graph
+   shape for every position/sizing/timing/audio mode, fps filter, full error
+   surface, input immutability). Server tool count is now 36.
 
 ### Verified
 
