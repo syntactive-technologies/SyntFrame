@@ -889,6 +889,34 @@ Builds validate the document first, render selected clips into `output/`,
 and record a build entry in the project; renders are never overwritten
 (D-003). Timeline errors surface as tool errors (D-004).
 
+**Time units (D-027).** Two frame clocks are used, and they are not
+interchangeable:
+
+| Field | Unit |
+| --- | --- |
+| `start_frame` | Timeline frames, at the project `fps` (default 25) |
+| `source_in_frame` | The source video's own frames; inclusive |
+| `source_out_frame` | The source video's own frames; exclusive, `null` = source end |
+
+- A clip occupies `[start_frame, start_frame + length)` with
+  `length = ceil(source seconds * project fps)`, so 100 frames of 50 fps
+  footage take 50 timeline frames at 25 fps, and a non-empty clip never takes
+  less than one. Clips on a track may touch but not overlap.
+- The source end is an estimate, `round(duration_seconds * source fps)`, not a
+  decoded frame count. It can be off for variable-frame-rate files or files
+  whose audio outlasts the video.
+- `fps_rational` in a clip's probe snapshot (e.g. `"30000/1001"`) is the exact
+  source rate and is preferred over the rounded `fps`. Clips added before
+  D-027 lack it and use `fps`.
+- Audio-only clips are placed by duration and cannot take a source trim: they
+  have no video frames to count. Audio/video files on an audio track are
+  trimmed in their video frames.
+- Placements stored before D-027 are kept exactly as they are, so older
+  projects can show gaps or fail validation with overlaps. Correct them with
+  `update_timeline_clip`.
+- `start_frame`, gaps, and parallel tracks are planning metadata for now:
+  `build_timeline` concatenates the selected clips.
+
 ### `create_timeline_project`
 
 Start a timeline project under `projects/` (a JSON plan, not a copy of the
@@ -925,13 +953,15 @@ rejected; placement is validated before anything is written.
 | `path` | string | *(required)* | Clip media path (footage, resource, or output render). |
 | `label` | string | *(none)* | Optional human-readable label. |
 | `track` | string | *(first video track)* | Target track id; must exist. |
-| `start_frame` | integer | *(first free frame on the track)* | Placement start on the track. |
-| `source_in_frame` | integer | *(0)* | Start of the source segment to use. |
-| `source_out_frame` | integer | *(end of source)* | End of the source segment to use. |
+| `start_frame` | integer | *(first free frame on the track)* | Placement start on the track, in timeline frames. |
+| `source_in_frame` | integer | *(0)* | First source video frame to use (inclusive). |
+| `source_out_frame` | integer | *(end of source)* | End of the source segment, in source video frames (exclusive). |
 | `volume` | number | *(1.0)* | Playback volume. |
-`source_out_frame` is exclusive and bounded: the largest accepted value is
-`int(round(duration_seconds * fps))`, i.e. the last usable frame; larger
-values are rejected with a "beyond the clip's duration" error (M5.4).
+
+For a 2 s source at 25 fps the bound is 50: `source_out_frame` may be at most
+50 and `source_in_frame` at most 49. Values past it are rejected with a "beyond
+the clip's duration" error, as is any trim when the source fps or duration is
+unknown.
 
 **Returns:** `{project, clip, clip_count}` — `clip` is the stored clip record
 with an id, the path, placement, and a probe snapshot.
@@ -941,8 +971,7 @@ unknown track; project has no video track; video track requires exactly one
 video stream (audio-only media: use an audio track); audio track requires at
 least one audio stream; invalid frame range; overlapping placement; cannot
 compute a default `start_frame` (pass it explicitly when a clip's duration
-is unknown).
-`source_out_frame` beyond the clip's duration is also rejected (M5.4).
+is unknown); source trim outside the clip's duration, or on audio-only media.
 
 ### `update_timeline_clip`
 
@@ -960,9 +989,9 @@ clip or break track compatibility fails and leaves the document untouched
 | `name` | string | Project name. |
 | `clip_id` | string | Clip to update (e.g. `clip_1`). |
 | `track` | string | New track id; must exist and match the clip's media type. |
-| `start_frame` | integer | New placement start on the track. |
-| `source_in_frame` | integer | New start of the source segment. |
-| `source_out_frame` | integer | New end of the source segment. |
+| `start_frame` | integer | New placement start on the track, in timeline frames. |
+| `source_in_frame` | integer | New first source video frame (inclusive). |
+| `source_out_frame` | integer | New end of the source segment, in source video frames (exclusive). `null` leaves it unchanged; to clear a stored end, remove and re-add the clip. |
 | `volume` | number | New playback volume. |
 | `label` | string | New label; an empty string clears it. |
 
@@ -970,8 +999,7 @@ clip or break track compatibility fails and leaves the document untouched
 
 **Errors:** project not found; unknown clip id; validation failure (document
 unchanged).
-A `source_out_frame` beyond the clip's duration is rejected as a validation
-failure, leaving the document untouched (M5.4).
+A source trim outside the clip's duration is a validation failure too.
 
 Swapping two adjacent clips on a track has no dedicated tool (M5.2 pattern):
 each candidate placement is validated against the other clips, so a swap is
@@ -1043,8 +1071,8 @@ instead (advisory principle, D-019).
 (structured error list); unknown clip id; clip file missing or with multiple
 video streams; output name invalid or already exists; FFmpeg failure.
 `clip_ids` containing duplicates is rejected before any validation (M5.4);
-a clip whose `source_out_frame` is beyond its duration fails the build with
-that clip's identity (M5.4).
+a selected clip whose source trim no longer fits the freshly probed file fails
+with that clip's id before anything is rendered (D-027).
 
 ### `list_timeline_projects`
 
@@ -1103,7 +1131,7 @@ reads `"renders in output/ are kept"`.
 - **Shared probe summary (D-014).** `get_media_info` and `get_output_info`
   return the same typed summary built by `src/video_editor/media/probe.py`:
   - `format`: `{container, duration_seconds, size_bytes, bit_rate_bps}`
-  - `video`: ordered list of `{index, codec, width, height, fps, pix_fmt}`
+  - `video`: ordered list of `{index, codec, width, height, fps, fps_rational, pix_fmt}`
   - `audio`: ordered list of `{index, codec, channels, sample_rate_hz}`
   - `other_streams`: count of non A/V streams
 

@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .. import timing
 from . import ffmpeg as runner
 
 # Machine-readable probe report: format + streams only (D-012).
@@ -66,15 +67,18 @@ def _format_summary(fmt: dict) -> dict[str, Any]:
 
 
 def _video_summary(stream: dict) -> dict[str, Any]:
-    fps = _frame_rate(stream.get("r_frame_rate"))
-    if fps is None:
-        fps = _frame_rate(stream.get("avg_frame_rate"))
+    # Both fps fields describe the same selected rate: r_frame_rate, or
+    # avg_frame_rate when the former is unusable ("0/0", "0/1", ...).
+    rate = timing.parse_rate(stream.get("r_frame_rate")) or timing.parse_rate(
+        stream.get("avg_frame_rate")
+    )
     return {
         "index": stream.get("index"),
         "codec": stream.get("codec_name"),
         "width": stream.get("width"),
         "height": stream.get("height"),
-        "fps": fps,
+        "fps": round(float(rate), 3) if rate else None,
+        "fps_rational": timing.format_rate(rate) if rate else None,
         "pix_fmt": stream.get("pix_fmt"),
     }
 
@@ -100,17 +104,3 @@ def _to_int(value: Any) -> int | None:
         return int(float(value))
     except (TypeError, ValueError):
         return None
-
-
-def _frame_rate(value: Any) -> float | None:
-    """Parse ffprobe frame-rate strings like '25/1' or '30000/1001'."""
-    if value in (None, "", "0/0"):
-        return None
-    text = str(value)
-    if "/" in text:
-        num, _, den = text.partition("/")
-        num_f, den_f = _to_float(num), _to_float(den)
-        if num_f is None or not den_f:
-            return None
-        return round(num_f / den_f, 3)
-    return _to_float(text)

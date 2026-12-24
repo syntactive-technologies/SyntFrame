@@ -89,9 +89,13 @@ def register(server: MCPServer) -> None:
             "exactly one video stream; audio-only media belongs on an audio "
             "track (pass track='track_2'). Placement (D-022): <track> picks "
             "the target track (default: the first video track); <start_frame> "
-            "defaults to the first free frame on that track; "
-            "<source_in_frame>/<source_out_frame> trim the source (out "
-            "defaults to the end); <volume> is playback volume (default 1.0). "
+            "is in timeline frames (project fps, default 25) and defaults to "
+            "the first free frame on that track. "
+            "<source_in_frame> (inclusive) and <source_out_frame> (exclusive, "
+            "defaults to the end) trim the source in the source video's own "
+            "frames, not timeline frames; audio-only media cannot take a "
+            "source trim. The source end is estimated from the probed "
+            "duration. <volume> is playback volume (default 1.0). "
             "The clip is stored as a reference plus a probe snapshot — the "
             "media file is not moved or copied. Adding the same file twice is "
             "allowed (a track is a sequence, not a set). Overlapping placements "
@@ -131,9 +135,11 @@ def register(server: MCPServer) -> None:
             "Change the placement of clip <clip_id> in timeline project "
             "<name>. Every parameter is optional; omitted parameters are left "
             "unchanged. <track> moves the clip to another track (video clips "
-            "need a video track, audio clips an audio track); <start_frame>, "
-            "<source_in_frame>, <source_out_frame> and <volume> adjust "
-            "placement and playback; an empty <label> clears the label. The "
+            "need a video track, audio clips an audio track); <start_frame> is "
+            "in timeline frames (project fps), while <source_in_frame> "
+            "(inclusive) and <source_out_frame> (exclusive) are in the source "
+            "video's own frames and do not apply to audio-only clips; "
+            "<volume> sets playback volume; an empty <label> clears the label. The "
             "candidate placement is validated before anything is written, so a "
             "change that would overlap another clip or break track "
             "compatibility fails and leaves the document untouched (D-022)."
@@ -212,7 +218,9 @@ def register(server: MCPServer) -> None:
         description=(
             "Render timeline project <name> from the clips listed in "
             "<clip_ids>, in the given order, into output/ and record a build "
-            "entry in the project. The document is validated first (D-022): "
+            "entry in the project. Clips are concatenated: start_frame, gaps "
+            "and parallel tracks are planning metadata and do not affect the "
+            "render yet. The document is validated first (D-022): "
             "placement errors (overlaps, unknown tracks, bad frame ranges) "
             "refuse the build with a structured error list; validation "
             "warnings are advisory and appear as 'validation_warnings' in the "
@@ -223,8 +231,8 @@ def register(server: MCPServer) -> None:
             "source_in_frame/source_out_frame are trimmed frame-accurately "
             "(which forces the re-encode path even when all clips are "
             "otherwise compatible). Each selected clip is re-probed "
-            "at build time, so a clip whose file changed or disappeared fails "
-            "with a clear message. The output file is never overwritten; "
+            "at build time, so a clip whose file disappeared or no longer "
+            "covers its source trim fails with a clear message. The output file is never overwritten; "
             "<output_name> defaults to '<project>_timeline.mp4'."
         ),
     )
@@ -278,51 +286,24 @@ def register(server: MCPServer) -> None:
                     f"clip {clip['id']} ({_rel(path)}) must have exactly one "
                     f"video stream, found {len(summary['video'])}"
                 )
-            # A clip's stored source_in_frame/source_out_frame is applied
-            # frame-accurately at build time; convert frames to seconds with
-            # the freshly probed fps (the file on disk is the truth).
-            source_in = clip.get("source_in_frame") or 0
-            source_out = clip.get("source_out_frame")
-            if source_in or source_out is not None:
-                fps = summary["video"][0].get("fps")
-                if not fps or fps <= 0:
-                    raise ToolError(
-                        f"clip {clip['id']} ({_rel(path)}) carries a source "
-                        "trim but has no determinable fps; pre-trim the clip "
-                        "with trim_video instead"
-                    )
-                # M5.4: a source_out_frame beyond the clip's duration is a
-                # placement error, not a silent no-op. The fresh probe is the
-                # disk truth; the stored snapshot is a hint (D-021).
-                dur = summary["format"].get("duration_seconds")
-                if dur is not None and dur > 0:
-                    max_f = int(round(dur * fps))
-                    if source_out is not None and source_out > max_f:
-                        raise ToolError(
-                            f"clip {clip['id']} ({_rel(path)}): "
-                            f"source_out_frame {source_out} is beyond the "
-                            f"clip's duration ({max_f} frames at {fps:g} fps; "
-                            f"the last usable frame is {max_f})"
-                        )
-                trims.append(
-                    (
-                        source_in / fps,
-                        (source_out / fps) if source_out is not None else None,
-                    )
+            # The stored trim must still fit the freshly probed media (the file
+            # on disk is the truth, D-021), using the same rules as add and
+            # update (D-027). Seconds become floats only here, for FFmpeg.
+            try:
+                source = timeline.clip_source_range(clip, summary)
+            except timeline.TimelineError as exc:
+                raise ToolError(f"{exc} (re-probed {_rel(path)})") from exc
+            duration = summary["format"].get("duration_seconds")
+            if source.trimmed:
+                start = float(source.start)
+                end = None if source.end is None else float(source.end)
+                trims.append((start, end))
+                requested_durations.append(
+                    round((duration if end is None else end) - start, 6)
                 )
-                if source_out is not None:
-                    requested_durations.append(
-                        round(source_out / fps - source_in / fps, 6)
-                    )
-                else:
-                    requested_durations.append(
-                        dur - source_in / fps if dur is not None else None
-                    )
             else:
                 trims.append(None)
-                requested_durations.append(
-                    summary["format"].get("duration_seconds")
-                )
+                requested_durations.append(duration)
             paths.append(path)
             summaries.append(summary)
 
