@@ -239,6 +239,10 @@ def register(server: MCPServer) -> None:
             raise ToolError(
                 "clip_ids must not be empty; add clips with add_timeline_clip first"
             )
+        if len(set(clip_ids)) != len(clip_ids):
+            raise ToolError(
+                "clip_ids must not contain duplicates; list each clip once"
+            )
 
         # Build pre-gate (D-022): a document with structural placement errors
         # must never reach FFmpeg. Media existence is *not* checked here —
@@ -265,6 +269,7 @@ def register(server: MCPServer) -> None:
         paths: list[Path] = []
         summaries: list[dict[str, Any]] = []
         trims: list[tuple[float, float | None] | None] = []
+        requested_durations: list[float | None] = []
         for clip in clips:
             path = _resolve_clip_path(clip)
             summary = _probe_summary(path)
@@ -286,14 +291,38 @@ def register(server: MCPServer) -> None:
                         "trim but has no determinable fps; pre-trim the clip "
                         "with trim_video instead"
                     )
+                # M5.4: a source_out_frame beyond the clip's duration is a
+                # placement error, not a silent no-op. The fresh probe is the
+                # disk truth; the stored snapshot is a hint (D-021).
+                dur = summary["format"].get("duration_seconds")
+                if dur is not None and dur > 0:
+                    max_f = int(round(dur * fps))
+                    if source_out is not None and source_out > max_f:
+                        raise ToolError(
+                            f"clip {clip['id']} ({_rel(path)}): "
+                            f"source_out_frame {source_out} is beyond the "
+                            f"clip's duration ({max_f} frames at {fps:g} fps; "
+                            f"the last usable frame is {max_f})"
+                        )
                 trims.append(
                     (
                         source_in / fps,
                         (source_out / fps) if source_out is not None else None,
                     )
                 )
+                if source_out is not None:
+                    requested_durations.append(
+                        round(source_out / fps - source_in / fps, 6)
+                    )
+                else:
+                    requested_durations.append(
+                        dur - source_in / fps if dur is not None else None
+                    )
             else:
                 trims.append(None)
+                requested_durations.append(
+                    summary["format"].get("duration_seconds")
+                )
             paths.append(path)
             summaries.append(summary)
 
@@ -316,8 +345,9 @@ def register(server: MCPServer) -> None:
                 "has_audio": clip.get("audio_codec") is not None,
                 "source_in_frame": clip.get("source_in_frame"),
                 "source_out_frame": clip.get("source_out_frame"),
+                "requested_duration_seconds": requested_durations[i],
             }
-            for clip in clips
+            for i, clip in enumerate(clips)
         ]
         # Validation warnings are advisory (D-019/D-022): the render ran, so
         # surface them in the result instead of failing.

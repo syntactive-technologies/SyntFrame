@@ -193,7 +193,7 @@ Groups, in registration order:
 | `apply_color` | Adjust brightness, contrast, and saturation (`eq`) |
 | `set_volume` | Scale audio volume; the video stream is copied through |
 | `fade` | Fade video and audio in and/or out |
-| `scale_video` | Resize with aspect-ratio preservation |
+| `scale_video` | Resize with aspect-ratio preservation; optional `fps` sets the output frame rate |
 | `crop_video` | Crop a rectangular box, with optional rescale |
 | `apply_blur` | Gaussian blur (`gblur`) |
 | `apply_sharpen` | Unsharp mask (`unsharp`, luma only) |
@@ -295,16 +295,17 @@ Groups, in registration order:
 
 ## Status
 
-- All planned tool milestones have been delivered; the latest is the extended
-  effects set (D-026).
+- All planned tool milestones have been delivered; the latest is M5.4
+  (timeline correctness & frame semantics, on top of the D-026 effects set).
 - **49 tools** registered across 9 groups.
-- Test suite: **verification run pending** for the D-026 additions (previous
-  baseline: 323 passed, 1 skipped; the new tests in
-  `video-editor/tests/test_new_effects.py` are written, and the user runs the
+- Test suite: **verification run pending** for the D-026 additions and the
+  M5.4 tests (previous baseline: 323 passed, 1 skipped; the new tests in
+  `video-editor/tests/test_new_effects.py` and
+  `video-editor/tests/test_timeline.py` are written, and the user runs the
   suite locally — see [PROJECT_STATUS.md](PROJECT_STATUS.md) for the live
   milestone state and the verified environment).
-- Still pending: M5.2 placement test coverage and the M5 end-to-end
-  integration test.
+- Still pending: M5.2 placement test coverage, the M5.4 verification run,
+  and the M5 end-to-end integration test.
 
 ## License
 

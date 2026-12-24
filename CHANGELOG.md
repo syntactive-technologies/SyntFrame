@@ -228,6 +228,34 @@ versioning follows semantic versioning once the first release is cut.
      present. New tests: `tests/test_new_effects.py` (extended) — test
      suite written; verification run pending (user-side sandbox
      limitation). Server tool count is now 49.
+  - **M5.4 — timeline correctness & frame semantics:** closes the ten M5.3
+    feedback issues with additive, backward-compatible changes:
+    - `build_timeline`: duplicate ids in `clip_ids` are now rejected with
+      `clip_ids must not contain duplicates` before any probing or rendering.
+    - `add_timeline_clip` / `update_timeline_clip` / `build_timeline`:
+      `source_out_frame` beyond the clip's duration is rejected with
+      `…is beyond the clip's duration (N frames at X fps; the last usable
+      frame is N)` — checked against a fresh probe on add, the stored
+      snapshot on update, and a fresh probe at build time.
+    - `build_timeline` results now include per-clip
+      `requested_duration_seconds` (trimmed: `out/fps − in/fps` rounded to 6
+      decimals; untrimmed: the full probed duration).
+    - The shared render result now also reports `output_fps` (video stream 0)
+      and `output_sample_rate_hz` (audio stream 0) when ffprobe can find
+      them.
+    - `scale_video` gains an optional `fps` parameter (float > 0, validated
+      before the resolution checks with `fps must be > 0, got …`): the scale
+      filter appends `fps=<n>` so the output frame rate is explicit instead
+      of source-derived.
+     New tests: `tests/test_effects.py` — `test_scale_fps_30`,
+     `test_scale_fps_60`, `test_scale_no_fps_keeps_source_rate`,
+     `test_scale_fps_zero_rejected`, `test_scale_fps_negative_rejected`;
+     `tests/test_timeline.py` — `test_build_rejects_duplicate_clip_ids`,
+     `test_add_rejects_out_beyond_duration`, `test_add_out_within_bounds`,
+     `test_build_single_trimmed_clip`,
+     `test_update_rejects_out_beyond_duration`, `test_update_none_out_is_noop`.
+     Suite written; verification run pending (the user runs it locally).
+     Server tool count unchanged at 49.
 
 ### Verified
 
@@ -295,3 +323,10 @@ versioning follows semantic versioning once the first release is cut.
 - Junction-escape unit check skips itself under the DSH sandbox (`mklink /J`
   → "Access is denied"); core containment is covered by the traversal and
   absolute-path checks. Leave this alone
+- M5.4 timeline limits (documented, not bugs): `build_timeline` renders the
+  single video track sequentially — audio-track clips are stored but can't be
+  built (a video-track clip must contain exactly one video stream); per-clip
+  `volume` is stored but never applied by the join; no cross-track /
+  picture-in-picture compositing (deferred to the M6 multi-track compositor);
+  the re-encode normalize path targets AAC 44.1 kHz by design (the
+  stream-copy path preserves source sample rates).

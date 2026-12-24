@@ -156,6 +156,16 @@ def _render_result(
         duration = summary["format"].get("duration_seconds")
         if duration is not None:
             result["output_duration_seconds"] = duration
+        # M5.4: also expose the output frame rate and audio sample rate so
+        # callers can verify normalization without a separate probe.
+        if summary["video"]:
+            fps = summary["video"][0].get("fps")
+            if fps is not None:
+                result["output_fps"] = fps
+        if summary["audio"]:
+            rate = summary["audio"][0].get("sample_rate_hz")
+            if rate is not None:
+                result["output_sample_rate_hz"] = rate
     except (runner.FFmpegError, probe_mod.ProbeFormatError):
         pass  # the render succeeded; probe diagnostics must not fail the tool
     # D-020: record lineage for the asset registry. register_render is

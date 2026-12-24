@@ -977,7 +977,9 @@ def register(server: MCPServer) -> None:
             "Resize an input video and render into output/. Provide 'width' "
             "and/or 'height' in pixels (integers >= 2); when only one is "
             "given the other is computed to preserve the aspect ratio (forced "
-            "even for yuv420p). The video is re-encoded (libx264 CRF 18 + "
+            "even for yuv420p). Optionally pass 'fps' (a number > 0) to also "
+            "set the output frame rate; the source frame rate is preserved "
+            "when it is not given. The video is re-encoded (libx264 CRF 18 + "
             "AAC 192k) and any audio stream is preserved. Inputs must live "
             "under input/footage/ or input/resources/<category>/. Output is a "
             "bare filename inside output/ (default: <input stem>_scaled.mp4) "
@@ -988,6 +990,7 @@ def register(server: MCPServer) -> None:
         input: str,
         width: float | None = None,
         height: float | None = None,
+        fps: float | None = None,
         output_name: str | None = None,
     ) -> dict[str, Any]:
         resolved = _resolve_input(input)
@@ -995,8 +998,18 @@ def register(server: MCPServer) -> None:
             raise ToolError("provide at least one of width or height")
         scaled_width = _as_dimension("width", width)
         scaled_height = _as_dimension("height", height)
+        if fps is not None:
+            if (
+                isinstance(fps, bool)
+                or not isinstance(fps, (int, float))
+                or not math.isfinite(fps)
+                or fps <= 0
+            ):
+                raise ToolError(f"fps must be > 0, got {fps!r}")
 
         scale = _scale_filter(scaled_width, scaled_height)
+        if fps is not None:
+            scale = f"{scale},fps={fps:g}"
 
         out_path = _resolve_output(
             output_name, default=_default_name(resolved, "scaled")

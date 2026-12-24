@@ -384,6 +384,69 @@ def test_scale_missing_input(call_error) -> None:
     assert "not an existing file" in text, _first(text)
 
 
+# M5.4: optional 'fps' parameter on scale_video (additive; the source
+# frame rate is preserved when it is not given).
+
+
+def test_scale_fps_30(call, clips) -> None:
+    payload = call(
+        "scale_video",
+        {
+            "input": FIXTURE_A_POSIX,
+            "width": 160,
+            "fps": 30,
+            "output_name": "___fx_scale_fps30.mp4",
+        },
+    )
+    video = probe_out("___fx_scale_fps30.mp4")["video"][0]
+    assert (
+        abs(video["fps"] - 30.0) <= 0.5
+        and payload.get("output_fps") is not None
+        and abs(payload["output_fps"] - 30.0) <= 0.5
+    ), json.dumps(payload)
+
+
+def test_scale_fps_60(call, clips) -> None:
+    call(
+        "scale_video",
+        {
+            "input": FIXTURE_A_POSIX,
+            "width": 160,
+            "fps": 60,
+            "output_name": "___fx_scale_fps60.mp4",
+        },
+    )
+    video = probe_out("___fx_scale_fps60.mp4")["video"][0]
+    assert abs(video["fps"] - 60.0) <= 0.5, json.dumps(video)
+
+
+def test_scale_no_fps_keeps_source_rate(call, clips) -> None:
+    call(
+        "scale_video",
+        {
+            "input": FIXTURE_A_POSIX,
+            "height": 120,
+            "output_name": "___fx_scale_nofps.mp4",
+        },
+    )
+    video = probe_out("___fx_scale_nofps.mp4")["video"][0]
+    assert abs(video["fps"] - 25.0) <= 0.5, json.dumps(video)
+
+
+def test_scale_fps_zero_rejected(call_error, clips) -> None:
+    text = call_error(
+        "scale_video", {"input": FIXTURE_A_POSIX, "width": 160, "fps": 0}
+    )
+    assert "fps must be > 0" in text, _first(text)
+
+
+def test_scale_fps_negative_rejected(call_error, clips) -> None:
+    text = call_error(
+        "scale_video", {"input": FIXTURE_A_POSIX, "width": 160, "fps": -5}
+    )
+    assert "fps must be > 0" in text, _first(text)
+
+
 # ---------------------------------------------------------------------------
 # apply_blur
 # ---------------------------------------------------------------------------

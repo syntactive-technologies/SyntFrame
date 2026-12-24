@@ -496,3 +496,98 @@ def test_delete_project_keeps_renders(call) -> None:
 def test_get_project_after_delete(call_error) -> None:
     text = call_error("get_timeline_project", {"name": PROJECT_NAME})
     assert "no timeline project" in text, _first(text)
+
+
+# ---------------------------------------------------------------------------
+# M5.4: duplicate clip_ids, source_out_frame bounds, requested durations
+# ---------------------------------------------------------------------------
+
+
+def test_build_rejects_duplicate_clip_ids(call, clips) -> None:
+    call("create_timeline_project", {"name": "___tl_dup"})
+    add = call(
+        "add_timeline_clip", {"name": "___tl_dup", "path": FIXTURE_A_POSIX}
+    )
+    clip_id = add["clip"]["id"]
+    text = call_error(
+        "build_timeline",
+        {"name": "___tl_dup", "clip_ids": [clip_id, clip_id]},
+    )
+    assert "duplicates" in text, _first(text)
+
+
+def test_add_rejects_out_beyond_duration(call_error, clips) -> None:
+    call("create_timeline_project", {"name": "___tl_fix2"})
+    text = call_error(
+        "add_timeline_clip",
+        {
+            "name": "___tl_fix2",
+            "path": FIXTURE_A_POSIX,
+            # Fixture A is 2 s @ 25 fps, so the last usable frame is 50.
+            "source_out_frame": 60,
+        },
+    )
+    assert "beyond the clip's duration" in text, _first(text)
+
+
+def test_add_out_within_bounds(call, clips) -> None:
+    add = call(
+        "add_timeline_clip",
+        {
+            "name": "___tl_fix2",
+            "path": FIXTURE_A_POSIX,
+            "source_out_frame": 25,
+        },
+    )
+    assert add["clip"]["source_out_frame"] == 25, json.dumps(add)
+
+
+def test_build_single_trimmed_clip(call, clips) -> None:
+    data = call("get_timeline_project", {"name": "___tl_fix2"})
+    clip_id = data["clips"][0]["id"]
+    payload = call(
+        "build_timeline", {"name": "___tl_fix2", "clip_ids": [clip_id]}
+    )
+    duration = payload.get("output_duration_seconds")
+    requested = payload["clips"][0].get("requested_duration_seconds")
+    assert (
+        payload["output"] == "output/___tl_fix2_timeline.mp4"
+        and duration is not None
+        and 0.9 <= duration <= 1.1
+        and requested is not None
+        and 0.9 <= requested <= 1.1
+    ), json.dumps(payload)
+    out = probe_mod.probe_media(
+        project.OUTPUT_DIR / "___tl_fix2_timeline.mp4"
+    )
+    assert 0.9 <= out["format"]["duration_seconds"] <= 1.1, json.dumps(out)
+
+
+def test_update_rejects_out_beyond_duration(call, call_error, clips) -> None:
+    data = call("get_timeline_project", {"name": "___tl_fix2"})
+    clip_id = data["clips"][0]["id"]
+    text = call_error(
+        "update_timeline_clip",
+        {
+            "name": "___tl_fix2",
+            "clip_id": clip_id,
+            "source_out_frame": 60,
+        },
+    )
+    assert "beyond the clip's duration" in text, _first(text)
+    data = call("get_timeline_project", {"name": "___tl_fix2"})
+    assert data["clips"][0]["source_out_frame"] == 25, json.dumps(data)
+
+
+def test_update_none_out_is_noop(call, clips) -> None:
+    data = call("get_timeline_project", {"name": "___tl_fix2"})
+    clip_id = data["clips"][0]["id"]
+    payload = call(
+        "update_timeline_clip",
+        {
+            "name": "___tl_fix2",
+            "clip_id": clip_id,
+            "source_out_frame": None,
+        },
+    )
+    assert payload["clip"]["source_out_frame"] == 25, json.dumps(payload)

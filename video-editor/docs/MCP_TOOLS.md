@@ -127,6 +127,9 @@ codec, resolution, frame rate, and pixel format, and the same audio codec,
 channels, and sample rate — the join is a stream copy; otherwise the inputs are
 re-encoded and normalized to the first input's geometry (D-013). Inputs without
 audio are padded with exact-length silent audio (D-016). Refuses to overwrite.
+Audio sample rate: the re-encode path normalizes audio to AAC 44.1 kHz; the
+stream-copy path preserves each input's original sample rate. That divergence
+is by design (M5.4).
 
 **Returns:** `{input, output, output_size_bytes, output_duration_seconds?,
 method, inputs, count}` where `method` is `"copy"` or `"re-encode"`, `inputs`
@@ -253,16 +256,21 @@ Resize a video to a new width and/or height.
 | `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
 | `width` | number | Optional; target width in px, integer `>= 2`. |
 | `height` | number | Optional; target height in px, integer `>= 2`. |
+| `fps` | number | Optional (M5.4); target frame rate, a number `> 0`. Omit to preserve the source frame rate. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_scaled.mp4` (D-015). |
 
 Behavior: at least one of `width`/`height` must be given; the missing dimension
 is derived to preserve the source aspect ratio and forced to even (yuv420p).
 Re-encoded (libx264 CRF 18 + AAC 192k); audio preserved; refuses to overwrite.
+When `fps` is given, an `fps` filter is chained after `scale`, so the output
+frame rate is exactly the requested value (frames are dropped or duplicated to
+match it); when it is omitted, the source frame rate is preserved (M5.4).
 
 **Returns:** the shared render result (see Conventions).
 
 **Errors:** neither dimension given; invalid dimension; output name invalid or
 already exists; FFmpeg failure.
+`fps` must be a number `> 0`; other values are rejected before any render.
 
 ### `crop_video`
 
@@ -921,6 +929,9 @@ rejected; placement is validated before anything is written.
 | `source_in_frame` | integer | *(0)* | Start of the source segment to use. |
 | `source_out_frame` | integer | *(end of source)* | End of the source segment to use. |
 | `volume` | number | *(1.0)* | Playback volume. |
+`source_out_frame` is exclusive and bounded: the largest accepted value is
+`int(round(duration_seconds * fps))`, i.e. the last usable frame; larger
+values are rejected with a "beyond the clip's duration" error (M5.4).
 
 **Returns:** `{project, clip, clip_count}` — `clip` is the stored clip record
 with an id, the path, placement, and a probe snapshot.
@@ -931,6 +942,7 @@ video stream (audio-only media: use an audio track); audio track requires at
 least one audio stream; invalid frame range; overlapping placement; cannot
 compute a default `start_frame` (pass it explicitly when a clip's duration
 is unknown).
+`source_out_frame` beyond the clip's duration is also rejected (M5.4).
 
 ### `update_timeline_clip`
 
@@ -958,6 +970,14 @@ clip or break track compatibility fails and leaves the document untouched
 
 **Errors:** project not found; unknown clip id; validation failure (document
 unchanged).
+A `source_out_frame` beyond the clip's duration is rejected as a validation
+failure, leaving the document untouched (M5.4).
+
+Swapping two adjacent clips on a track has no dedicated tool (M5.2 pattern):
+each candidate placement is validated against the other clips, so a swap is
+three steps — move one clip to a free slot, move the second clip into the
+first's vacated slot, then move the first clip into the second's old slot,
+using three `update_timeline_clip` calls.
 
 ### `remove_timeline_clip`
 
@@ -1008,11 +1028,13 @@ the render.
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `name` | string | *(required)* | Project name. |
-| `clip_ids` | list[string] | *(required)* | Clip ids to render, in order; must be non-empty and all belong to the project. |
+| `clip_ids` | list[string] | *(required)* | Clip ids to render, in order; must be non-empty, contain no duplicates, and all belong to the project (M5.4). |
 | `output_name` | string | *(none)* | Bare filename under `output/`; defaults to `<project>_timeline.mp4`. Never overwritten. |
 
 **Returns:** the shared render result (see Conventions) plus `project`,
-`method` (`"copy"` or `"reencode"`), `clip_ids`, `clips` (per-clip summaries),
+`method` (`"copy"` or `"re-encode"`), `clip_ids`, `clips` (per-clip summaries,
+each including `requested_duration_seconds` — the expected contribution of the
+clip in seconds, `null` when the source duration could not be probed),
 `validation_warnings` (when validation produced warnings), and `build_id`. If
 the render succeeds but recording the build entry fails, `build_warning` is set
 instead (advisory principle, D-019).
@@ -1020,6 +1042,9 @@ instead (advisory principle, D-019).
 **Errors:** project not found; empty `clip_ids`; document validation failure
 (structured error list); unknown clip id; clip file missing or with multiple
 video streams; output name invalid or already exists; FFmpeg failure.
+`clip_ids` containing duplicates is rejected before any validation (M5.4);
+a clip whose `source_out_frame` is beyond its duration fails the build with
+that clip's identity (M5.4).
 
 ### `list_timeline_projects`
 
@@ -1092,5 +1117,8 @@ reads `"renders in output/ are kept"`.
   `{input, output, output_size_bytes, output_duration_seconds?}` —
   `output_duration_seconds` is present only when the rendered file probes
   cleanly. Tool-specific keys are added on top of it.
+  Also, when the rendered file probes cleanly (M5.4): `output_fps` (first
+  video stream's frame rate) and `output_sample_rate_hz` (first audio
+  stream's sample rate), each present only when ffprobe reports it.
 - **Timeouts.** ffprobe calls use the 60 s default (`run_ffprobe`); every tool
   render goes through `_run_ffmpeg_or_raise` with `EDIT_TIMEOUT = 600 s`.

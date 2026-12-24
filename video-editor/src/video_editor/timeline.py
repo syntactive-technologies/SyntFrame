@@ -807,6 +807,19 @@ def add_clip(
             raise TimelineError(str(exc)) from exc
         except runner.FFmpegError as exc:
             raise TimelineError(runner.error_message(exc)) from exc
+        # M5.4: reject a source_out_frame beyond the clip's duration at add
+        # time — the probe snapshot is fresh, so the bound is reliable.
+        if source_out_frame is not None and summary["video"]:
+            dur = summary["format"].get("duration_seconds")
+            fps = summary["video"][0].get("fps")
+            if dur is not None and dur > 0 and fps and fps > 0:
+                max_f = int(round(dur * fps))
+                if source_out_frame > max_f:
+                    raise TimelineError(
+                        f"source_out_frame {source_out_frame} is beyond the "
+                        f"clip's duration ({max_f} frames at {fps:g} fps; the "
+                        f"last usable frame is {max_f})"
+                    )
         video = summary["video"]
         audio = summary["audio"]
         rel = project.rel_of(resolved)
@@ -924,6 +937,21 @@ def update_clip(
                     f"unknown track {track!r} (see get_timeline_project)"
                 )
         candidate = {**clip, **changes}
+        # M5.4: reject a source_out_frame beyond the clip's duration. The
+        # stored snapshot already bounds it; a file change since add makes
+        # the disk truth matter (re-probed at build time, D-021).
+        out = candidate.get("source_out_frame")
+        if out is not None:
+            dur = clip.get("duration_seconds")
+            fps = clip.get("fps")
+            if dur is not None and dur > 0 and fps and fps > 0:
+                max_f = int(round(dur * fps))
+                if out > max_f:
+                    raise TimelineError(
+                        f"source_out_frame {out} is beyond the clip's "
+                        f"duration ({max_f} frames at {fps:g} fps; the last "
+                        f"usable frame is {max_f})"
+                    )
         _validate_clip_placement(data, candidate, exclude_id=clip_id)
         clip.update(changes)
         save_project(data)
