@@ -48,6 +48,8 @@ src/video_editor/
 │                      # atomic writes, lock, lineage, live status (D-018)
 ├── timeline.py        # timeline project documents under projects/: tracks,
 │                      # placed clips, builds, probe snapshots (D-020..D-022)
+├── timing.py          # exact source/timeline frame arithmetic and source trim
+│                      # validation, shared by add/update/validate/build (D-027)
 ├── config.py          # ffmpeg/ffprobe executable discovery (env → PATH)
 ├── media/
 │   ├── __init__.py

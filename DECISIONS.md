@@ -576,3 +576,26 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   the two exact-filter-string assertions in `tests/test_new_effects.py`
   (`test_gamma_explicit`, `test_combine_d026_types`) now expect the
   `lutyuv` form.
+
+## D-027 — Source frames and timeline frames are separate clocks
+
+- **Context:** clip lengths were counted in source frames but compared with
+  `start_frame`, which is on the project's grid. Mixed frame rates gave wrong
+  default placements, false overlaps, and missed overlaps. `source_in_frame`
+  was not bounded, and audio-only clips had no length at all.
+- **Decision:** refines D-022. `start_frame` and clip lengths are in project
+  frames; `source_in_frame` (inclusive) and `source_out_frame` (exclusive) are
+  in the source video's frames. `timing.py` holds the only conversion:
+  `ceil(source seconds * project fps)` in exact `Fraction` arithmetic. Add,
+  update, deep validation, v1 migration, and build all use it.
+  - The exclusive source bound is `round(duration * source fps)`. Trims
+    outside it, or without a known fps and duration, are rejected.
+  - Probes and new clip snapshots gain `fps_rational` (`"30000/1001"`); the
+    numeric `fps` is unchanged. Older snapshots fall back to `fps`.
+  - Audio-only clips are placed by duration and reject source trims.
+  - The document format stays v2 and stored placements are never moved: a
+    start chosen by the user cannot be told apart from one computed wrongly.
+- **Consequences:** older projects may show gaps, or newly reported overlaps
+  and trim errors that block a build until the clip is updated. The source
+  bound is an estimate for VFR media and files with audio tails. Builds still
+  concatenate clips; honoring placement is the compositor's job.
