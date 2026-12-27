@@ -20,6 +20,7 @@ from .media import ffmpeg as ffmpeg_runner
 from .tools import (
     analysis,
     captions,
+    composite,
     compose_media,
     editing,
     effects,
@@ -71,6 +72,9 @@ SERVER_INSTRUCTIONS = (
     "remove_timeline_clip to edit placements, add_timeline_track for more "
     "layers, build_timeline (validates the project, then joins clips in "
     "order with the same strategy as concatenate_videos), "
+    "render_composite (composites the project as layers on a black canvas "
+    "with mixed audio: overlaps across video tracks allowed, gaps render "
+    "black), "
     "list_timeline_projects, get_timeline_project, and "
     "delete_timeline_project (project plans live under projects/; their "
     "renders go to output/). "
@@ -99,6 +103,7 @@ def create_server() -> MCPServer:
     analysis.register(server)
     registry.register(server)
     timeline.register(server)
+    composite.register(server)
     _register_http_routes(server)
     return server
 

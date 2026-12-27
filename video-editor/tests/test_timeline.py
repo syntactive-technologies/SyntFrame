@@ -503,7 +503,7 @@ def test_get_project_after_delete(call_error) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_build_rejects_duplicate_clip_ids(call, clips) -> None:
+def test_build_rejects_duplicate_clip_ids(call, call_error, clips) -> None:
     call("create_timeline_project", {"name": "___tl_dup"})
     add = call(
         "add_timeline_clip", {"name": "___tl_dup", "path": FIXTURE_A_POSIX}
@@ -516,7 +516,7 @@ def test_build_rejects_duplicate_clip_ids(call, clips) -> None:
     assert "duplicates" in text, _first(text)
 
 
-def test_add_rejects_out_beyond_duration(call_error, clips) -> None:
+def test_add_rejects_out_beyond_duration(call, call_error, clips) -> None:
     call("create_timeline_project", {"name": "___tl_fix2"})
     text = call_error(
         "add_timeline_clip",
