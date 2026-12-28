@@ -39,8 +39,9 @@ def register(server: MCPServer) -> None:
             "tempo in BPM (with confidence, beat period, and first-beat "
             "offset), detected onsets (time and relative strength), and a "
             "loudness profile in half-second bins. Read-only: nothing is "
-            "written to output/. The path must live under input/footage/ or "
-            "input/resources/<category>/; files without an audio track are "
+            "written to output/. The path must live under input/footage/, "
+            "input/resources/<category>/, or output/ (earlier renders chain "
+            "in); files without an audio track are "
             "rejected."
         ),
     )

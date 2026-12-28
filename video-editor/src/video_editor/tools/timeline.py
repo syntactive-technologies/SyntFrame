@@ -233,11 +233,20 @@ def register(server: MCPServer) -> None:
             "otherwise compatible). Each selected clip is re-probed "
             "at build time, so a clip whose file disappeared or no longer "
             "covers its source trim fails with a clear message. The output file is never overwritten; "
-            "<output_name> defaults to '<project>_timeline.mp4'."
+            "<output_name> defaults to '<project>_timeline.mp4'. "
+            "<geometry> selects the re-encode canvas (stream-copy joins "
+            "ignore it): 'first' (default) normalizes to the first clip's "
+            "geometry, scaling up or down; 'max' uses the largest "
+            "width/height across clips, scaling up or down; 'fit' uses "
+            "the largest width/height but never upscales — smaller clips "
+            "stay at native size, centered on a black canvas."
         ),
     )
     def build_timeline(
-        name: str, clip_ids: list[str], output_name: str | None = None
+        name: str,
+        clip_ids: list[str],
+        output_name: str | None = None,
+        geometry: str = "first",
     ) -> dict[str, Any]:
         try:
             data = timeline.load_project(name)
@@ -308,13 +317,14 @@ def register(server: MCPServer) -> None:
             summaries.append(summary)
 
         out_path = _resolve_output(output_name, default=f"{name}_timeline.mp4")
-        method = run_concat(paths, summaries, out_path, trims)
+        method = run_concat(paths, summaries, out_path, trims, geometry=geometry)
 
         # _render_result registers the render lineage (advisory, D-019) and
         # best-effort probes the output duration; "input" is the first clip.
         result = _render_result(paths[0], out_path, sources=paths, tool="build_timeline")
         result["project"] = name
         result["method"] = method
+        result["geometry"] = geometry
         result["clip_ids"] = list(clip_ids)
         result["clips"] = [
             {

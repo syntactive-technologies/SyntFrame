@@ -152,7 +152,7 @@ def test_single_audio_input_graph_exact() -> None:
     assert graph == (
         "aevalsrc=0|0:d=2:s=48000:c=stereo,aresample=48000,"
         "aformat=sample_fmts=fltp:channel_layouts=stereo[silence];"
-        "[0:a]atrim=start=0,asetpts=PTS-STARTPTS+0/TB,aresample=48000,"
+        "[0:a]atrim=start=0,asetpts=PTS-STARTPTS,aresample=48000,"
         "aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1[a0];"
         "[silence][a0]amix=inputs=2:duration=longest:normalize=0[mixed];"
         "[mixed]atrim=0:2,asetpts=PTS-STARTPTS[aout]"
@@ -169,10 +169,10 @@ def test_multiple_sequential_inputs() -> None:
 
     assert "d=4:s=48000" in graph  # 100 project frames at 25 fps
     assert graph.index("[0:a]") < graph.index("[1:a]")
-    # Placement is a timestamp offset, not a millisecond delay.
-    assert "adelay=" not in graph
-    assert "asetpts=PTS-STARTPTS+0/TB" in graph  # first clip starts at 0
-    assert "asetpts=PTS-STARTPTS+2/TB" in graph  # second starts at frame 50
+    # Placement is an adelay (first clip at frame 0 has none; second
+    # starts at frame 50 = 2000 ms).
+    assert graph.count("adelay=") == 1
+    assert "adelay=2000:all=1" in graph
     assert "amix=inputs=3:duration=longest:normalize=0" in graph
     assert "[mixed]atrim=0:4" in graph
 
@@ -183,7 +183,7 @@ def test_overlapping_inputs_are_mixed() -> None:
     graph = build_audio_filter_graph(make_plan([bottom, top]))
 
     assert "amix=inputs=3:duration=longest:normalize=0" in graph
-    assert "asetpts=PTS-STARTPTS+1/TB" in graph  # top clip starts at frame 25
+    assert "adelay=1000:all=1" in graph  # top clip starts at frame 25
     assert "volume=1" in graph
     assert graph.count("volume=") == 2
 
@@ -192,7 +192,7 @@ def test_different_timeline_start_positions() -> None:
     late = audio(start=50, end=100)
     graph = build_audio_filter_graph(make_plan([late]))
 
-    assert "asetpts=PTS-STARTPTS+2/TB" in graph
+    assert "adelay=2000:all=1" in graph
     # The silence base covers the leading gap, and the final trim pins
     # the output to the full project duration.
     assert graph.startswith("aevalsrc=0|0:d=4:s=48000")
@@ -201,7 +201,6 @@ def test_different_timeline_start_positions() -> None:
     early = audio(start=0, end=50)
     early_graph = build_audio_filter_graph(make_plan([early]))
     assert "adelay=" not in early_graph
-    assert "asetpts=PTS-STARTPTS+0/TB" in early_graph
 
 
 def test_audio_only_trim_uses_project_fps() -> None:
@@ -259,8 +258,8 @@ def test_silence_before_between_and_after_clips() -> None:
     graph = build_audio_filter_graph(make_plan([first, second], total_frames=125))
 
     assert graph.startswith("aevalsrc=0|0:d=5:s=48000")
-    assert "asetpts=PTS-STARTPTS+1/TB" in graph  # silence before first clip
-    assert "asetpts=PTS-STARTPTS+3/TB" in graph  # silence between the clips
+    assert "adelay=1000:all=1" in graph  # silence before first clip
+    assert "adelay=3000:all=1" in graph  # silence between the clips
     assert "[mixed]atrim=0:5" in graph  # silence after the last clip
 
 
@@ -287,39 +286,38 @@ def test_deterministic_output() -> None:
 
 
 # ---------------------------------------------------------------------------
-# M6.0c.1 timing precision: timestamp offsets, not millisecond delays
+# M6.0c.1 timing: adelay placement, rounded from the exact frame/fps
+# fraction (millisecond precision; asetpts+TB offsets were empirically
+# neutralized by the FFmpeg build, see composite_audio_graph docstring)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "fps, start_frame, expected_offset",
+    "fps, start_frame, expected_ms",
     [
-        (29.97, 1, "0.033367"),  # one frame: 1000/29.97 ms, not 33 ms
-        (29.97, 30, "1.001001"),  # 30 frames at 29.97 fps
-        (23.976, 24, "1.001001"),
-        (59.94, 60, "1.001001"),
-        (29.97, 2997, "100"),  # no accumulated rounding over 100 s
+        (29.97, 1, 33),  # one frame: 33.3667 ms, rounded to nearest ms
+        (29.97, 30, 1001),  # 30 frames at 29.97 fps
+        (23.976, 24, 1001),
+        (59.94, 60, 1001),
+        (29.97, 2997, 100000),  # no accumulated rounding over 100 s
     ],
 )
-def test_fractional_fps_placement_is_sample_accurate(
-    fps: float, start_frame: int, expected_offset: str
+def test_fractional_fps_placement_rounds_to_nearest_millisecond(
+    fps: float, start_frame: int, expected_ms: int
 ) -> None:
     clip = audio(start=start_frame, end=start_frame + 10)
     graph = build_audio_filter_graph(make_plan([clip], fps=fps))
 
-    assert "adelay=" not in graph
-    assert f"asetpts=PTS-STARTPTS+{expected_offset}/TB" in graph
+    assert f"adelay={expected_ms}:all=1" in graph
 
 
-def test_fractional_fps_offset_not_quantized_to_milliseconds() -> None:
-    # Frame 1 at 29.97 fps is 33.3667 ms. A millisecond delay would
-    # place it at 33 ms (24 samples early at 48 kHz); the timestamp
-    # offset preserves the sub-millisecond remainder for FFmpeg to
-    # round to the nearest sample.
+def test_fractional_fps_offset_rounds_to_nearest_millisecond() -> None:
+    # Frame 1 at 29.97 fps is 33.3667 ms; the delay rounds to the
+    # nearest whole millisecond (33 ms), derived absolutely from the
+    # frame so sub-millisecond remainders do not accumulate.
     graph = build_audio_filter_graph(make_plan([audio(start=1, end=11)], fps=29.97))
 
-    assert "asetpts=PTS-STARTPTS+0.033367/TB" in graph
-    assert "adelay=33" not in graph
+    assert "adelay=33:all=1" in graph
 
 
 def test_adjacent_clips_share_frame_boundary_without_gap() -> None:
@@ -332,10 +330,9 @@ def test_adjacent_clips_share_frame_boundary_without_gap() -> None:
 
     # Each clip's offset is exactly its timeline start; clip 2 starts
     # at the frame clip 1 ends on, with no gap or overlap introduced.
-    assert graph.count("asetpts=PTS-STARTPTS+") == 3
-    assert "asetpts=PTS-STARTPTS+0/TB" in graph
-    assert "asetpts=PTS-STARTPTS+2/TB" in graph
-    assert "asetpts=PTS-STARTPTS+4/TB" in graph
+    assert graph.count("adelay=") == 2  # first clip starts at frame 0
+    assert "adelay=2000:all=1" in graph
+    assert "adelay=4000:all=1" in graph
     assert "amix=inputs=4:duration=longest:normalize=0" in graph
     assert "[mixed]atrim=0:6" in graph
 

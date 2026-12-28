@@ -125,8 +125,10 @@ def resolve_chain_input(raw: str, *, must_exist: bool = True) -> Path:
     Identical containment rules as :func:`resolve_input_path` (traversal and
     junction escapes rejected, absolute paths only inside the roots), but
     files under ``output/`` are accepted as well, so registry entries and
-    lineage sources can reference prior renders. The strict input resolver
-    used by media tools is unchanged.
+    lineage sources can reference prior renders. Media tools resolve their
+    inputs through this function (via ``tools.common._resolve_input``), so
+    edits chain onto earlier renders; ``resolve_input_path`` remains the
+    strict input-only variant.
     """
     return _resolve_under_roots(
         raw,

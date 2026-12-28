@@ -627,7 +627,7 @@ def register(server: MCPServer) -> None:
             "PNG in output/. 'time_seconds' selects the frame (default 1.0, "
             "clamped to the input duration); pass null to use the default. "
             "Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_thumb.png) and is never "
             "overwritten."
         ),
@@ -688,7 +688,7 @@ def register(server: MCPServer) -> None:
             "'tile_width' pixels (default 480, >= 2) keeping the source "
             "aspect ratio, and arranged row by row; 'columns' sets how many "
             "tiles per row (default: up to 4). Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
             "bare filename inside output/ (default: <input stem>_preview."
             "png) and is never overwritten."
         ),
@@ -800,7 +800,7 @@ def register(server: MCPServer) -> None:
             "(default 1), saturation in [0, 3] (default 1); saturation=0 "
             "gives grayscale. The video is re-encoded (libx264 CRF 18 + AAC "
             "192k) and any audio stream is preserved. Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a bare "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare "
             "filename inside output/ (default: <input stem>_color.mp4) and "
             "is never overwritten."
         ),
@@ -854,7 +854,7 @@ def register(server: MCPServer) -> None:
             "The video stream is copied unchanged; only the audio is "
             "re-encoded (AAC 192k). The input must contain an audio stream. "
             "Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_volume.mp4) and is never "
             "overwritten."
         ),
@@ -898,7 +898,7 @@ def register(server: MCPServer) -> None:
             "at the input's duration; both are durations in seconds and must "
             "be >= 0 and no longer than the input, with at least one > 0. "
             "The video is re-encoded (libx264 CRF 18 + AAC 192k). Inputs must "
-            "live under input/footage/ or input/resources/<category>/. "
+            "live under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). "
             "Output is a bare filename inside output/ (default: <input stem>"
             "_fade.mp4) and is never overwritten."
         ),
@@ -981,7 +981,7 @@ def register(server: MCPServer) -> None:
             "set the output frame rate; the source frame rate is preserved "
             "when it is not given. The video is re-encoded (libx264 CRF 18 + "
             "AAC 192k) and any audio stream is preserved. Inputs must live "
-            "under input/footage/ or input/resources/<category>/. Output is a "
+            "under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
             "bare filename inside output/ (default: <input stem>_scaled.mp4) "
             "and is never overwritten."
         ),
@@ -1038,7 +1038,7 @@ def register(server: MCPServer) -> None:
             "'scale_height' (the missing dimension preserves the cropped "
             "aspect ratio, forced even). The video is re-encoded (libx264 "
             "CRF 18 + AAC 192k) and any audio stream is preserved. Inputs "
-            "must live under input/footage/ or input/resources/<category>/. "
+            "must live under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). "
             "Output is a bare filename inside output/ (default: <input "
             "stem>_cropped.mp4) and is never overwritten."
         ),
@@ -1110,7 +1110,7 @@ def register(server: MCPServer) -> None:
             "(must be > 0 and <= 100; default 5.0, pass null for the "
             "default). The video is re-encoded (libx264 CRF 18 + AAC 192k) "
             "and any audio stream is preserved. Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a bare "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare "
             "filename inside output/ (default: <input stem>_blurred.mp4) and "
             "is never overwritten."
         ),
@@ -1153,7 +1153,7 @@ def register(server: MCPServer) -> None:
             "fixed 5x5 luma kernel, so colors are not sharpened. The video is "
             "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream is "
             "preserved. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_sharpened.mp4) and is never "
             "overwritten."
         ),
@@ -1198,7 +1198,7 @@ def register(server: MCPServer) -> None:
             "The video is re-encoded (libx264 CRF 18 + AAC 192k) and any "
             "audio stream is preserved; the output duration is roughly the "
             "input duration divided by the factor. Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
             "bare filename inside output/ (default: <input stem>_speed.mp4) "
             "and is never overwritten."
         ),
@@ -1246,7 +1246,7 @@ def register(server: MCPServer) -> None:
             "output/. 'angle' must be 90, 180 or 270 degrees; 90 and 270 "
             "swap width and height. The video is re-encoded (libx264 CRF 18 "
             "+ AAC 192k) and any audio stream is preserved. Inputs must "
-            "live under input/footage/ or input/resources/<category>/. "
+            "live under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). "
             "Output is a bare filename inside output/ (default: <input "
             "stem>_rotated.mp4) and is never overwritten."
         ),
@@ -1285,7 +1285,7 @@ def register(server: MCPServer) -> None:
             "top-to-bottom (vflip); at least one must be true. The video is "
             "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
             "is preserved. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_flipped.mp4) and is never "
             "overwritten."
         ),
@@ -1330,7 +1330,7 @@ def register(server: MCPServer) -> None:
             "letterbox only adds black bars, it never crops. The video is "
             "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
             "is preserved. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_letterboxed.mp4) and is never "
             "overwritten."
         ),
@@ -1378,7 +1378,7 @@ def register(server: MCPServer) -> None:
             "(must be > 0 and <= pi; default pi/5, pass null for the "
             "default). The video is re-encoded (libx264 CRF 18 + AAC 192k) "
             "and any audio stream is preserved. Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
             "bare filename inside output/ (default: <input "
             "stem>_vignette.mp4) and is never overwritten."
         ),
@@ -1422,7 +1422,7 @@ def register(server: MCPServer) -> None:
             "warm the image, higher values cool it; pass null for the "
             "default). The video is re-encoded (libx264 CRF 18 + AAC 192k) "
             "and any audio stream is preserved. Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
             "bare filename inside output/ (default: <input "
             "stem>_color_temp.mp4) and is never overwritten."
         ),
@@ -1466,7 +1466,7 @@ def register(server: MCPServer) -> None:
             "stream-copied (-c:v copy) and only the audio is re-encoded "
             "(AAC 192k); the input must contain an audio stream. Inputs "
             "must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_loudnorm.mp4) and is never "
             "overwritten."
         ),
@@ -1510,7 +1510,7 @@ def register(server: MCPServer) -> None:
             "video stream is stream-copied (-c:v copy) and only the audio "
             "is re-encoded (AAC 192k); the input must contain an audio "
             "stream. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_echo.mp4) and is never "
             "overwritten."
         ),
@@ -1570,7 +1570,7 @@ def register(server: MCPServer) -> None:
             "grain on every frame — set it false for a static grain that "
             "holds across frames. The video is re-encoded (libx264 CRF 18 "
             "+ AAC 192k) and any audio stream is preserved. Inputs must "
-            "live under input/footage/ or input/resources/<category>/. "
+            "live under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). "
             "Output is a bare filename inside output/ (default: <input "
             "stem>_grain.mp4) and is never overwritten."
         ),
@@ -1620,7 +1620,7 @@ def register(server: MCPServer) -> None:
             "colorize filter (5.1 or newer). The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is "
             "preserved. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_tinted.mp4) and is never "
             "overwritten."
         ),
@@ -1680,7 +1680,7 @@ def register(server: MCPServer) -> None:
             "the channel value and default to 'gamma'. The video is "
             "re-encoded (libx264 CRF 18 + AAC 192k) and any audio stream "
             "is preserved. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
+            "input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare filename inside "
             "output/ (default: <input stem>_gamma.mp4) and is never "
             "overwritten."
         ),
@@ -1732,7 +1732,7 @@ def register(server: MCPServer) -> None:
             "downscaled by the factor and upscaled back with the neighbor "
             "resampler. The video is re-encoded (libx264 CRF 18 + AAC "
             "192k) and any audio stream is preserved. Inputs must live "
-            "under input/footage/ or input/resources/<category>/. Output "
+            "under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output "
             "is a bare filename inside output/ (default: <input "
             "stem>_pixelated.mp4) and is never overwritten."
         ),
@@ -1772,7 +1772,7 @@ def register(server: MCPServer) -> None:
             "one. FFmpeg keeps the whole clip in memory, so the effect is "
             "best suited to shorter inputs. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k). Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
             "bare filename inside output/ (default: <input "
             "stem>_reversed.mp4) and is never overwritten."
         ),
@@ -1840,7 +1840,7 @@ def register(server: MCPServer) -> None:
             "present). The result is "
             "re-encoded once (libx264 CRF 18 + AAC 192k) with any audio "
             "preserved. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. "
+            "input/resources/<category>/, or output/ (earlier renders chain in). "
             "Output is a bare filename inside output/ (default: <input stem>"
             "_combined.mp4) and is never overwritten."
         ),

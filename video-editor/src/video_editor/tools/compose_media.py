@@ -6,8 +6,11 @@ loss):
 
 * ``music`` — one background track, either mixed over the existing audio
   (``mode: "mix"``) or replacing it entirely (``mode: "replace"``). The
-  track is looped so it always covers the full video duration, and an
-  optional ``start`` offsets where it enters.
+  track is looped so it always covers the full video duration. An
+  optional ``start`` delays where it enters the *video* timeline (0 to
+  the video duration); an optional ``start_in_track`` seeks into the
+  *music track itself* before looping (0 to the track duration), so a
+  short clip can start part-way through a long track.
 * ``sound_effects`` — short clips played additively on top of the audio at
   a given start time; they never replace anything.
 * ``images`` — stills shown over the footage, either full-screen
@@ -17,7 +20,8 @@ loss):
 
 All three sections are optional, but at least one must be present. Resource
 files resolve through the same input containment rules as every other tool
-(D-005): footage or ``input/resources/<category>/`` only.
+(D-005): footage, ``input/resources/<category>/``, or ``output/`` (earlier
+renders chain in, D-020).
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ from .common import (
 
 # Allowed fields per section object; unknown fields are rejected so typos
 # fail loudly instead of being silently ignored.
-_MUSIC_KEYS = frozenset({"file", "mode", "volume", "start"})
+_MUSIC_KEYS = frozenset({"file", "mode", "volume", "start", "start_in_track"})
 _SFX_KEYS = frozenset({"file", "start", "volume"})
 _IMAGE_KEYS = frozenset({"file", "start", "end", "mode", "position", "width_pct"})
 
@@ -146,7 +150,10 @@ def _parse_music(raw: Any, duration: float) -> dict[str, Any]:
 
     ``mode`` defaults to ``mix``; ``volume`` defaults to 0.5 in mix mode and
     1.0 in replace mode; ``start`` defaults to 0 and must fall inside the
-    probed input duration.
+    probed input duration; ``start_in_track`` defaults to 0 and must fall
+    inside the probed music-track duration. The two starts are independent:
+    ``start`` positions the music within the video timeline, while
+    ``start_in_track`` seeks into the track itself before it loops.
     """
     if not isinstance(raw, dict):
         raise ToolError(f"music must be an object, got {type(raw).__name__}")
@@ -166,11 +173,32 @@ def _parse_music(raw: Any, duration: float) -> dict[str, Any]:
     )
     start = _check_start(raw["start"], "music.start", duration) if raw.get("start") is not None else 0.0
 
+    path = _resolve_audio_file(raw.get("file"), "music")
+    start_in_track = 0.0
+    if raw.get("start_in_track") is not None:
+        start_in_track = _check_time(raw["start_in_track"], "music.start_in_track")
+        if start_in_track < 0:
+            raise ToolError(
+                f"music.start_in_track must be >= 0, got {start_in_track}"
+            )
+        track_duration = _probe_summary(path)["format"].get("duration_seconds")
+        if track_duration is None:
+            raise ToolError(
+                f"could not determine the duration of {path.name}; "
+                "music.start_in_track needs a probed track duration"
+            )
+        if start_in_track >= track_duration:
+            raise ToolError(
+                f"music.start_in_track ({start_in_track}) is beyond the "
+                f"music track duration ({track_duration:.2f}s)"
+            )
+
     return {
-        "path": _resolve_audio_file(raw.get("file"), "music"),
+        "path": path,
         "mode": mode,
         "volume": volume,
         "start": start,
+        "start_in_track": start_in_track,
     }
 
 
@@ -326,11 +354,16 @@ def register(server: MCPServer) -> None:
             "Layer background music, sound effects, and image overlays onto "
             "an input video in a single FFmpeg render (one re-encode). At "
             "least one of music/sound_effects/images is required. music: "
-            "{file, mode?, volume?, start?} — one background track; mode "
-            "'mix' (default) layers it over the video's existing audio, "
-            "'replace' swaps the audio track for it; the track is looped to "
-            "cover the full duration; volume 0-2 (default 0.5 in mix mode, "
-            "1.0 in replace mode); start optionally offsets where it enters. "
+            "{file, mode?, volume?, start?, start_in_track?} — one "
+            "background track; mode 'mix' (default) layers it over the "
+            "video's existing audio, 'replace' swaps the audio track for "
+            "it; the track is looped to cover the full duration; volume "
+            "0-2 (default 0.5 in mix mode, 1.0 in replace mode); start "
+            "optionally delays where the music enters the video timeline "
+            "(seconds, inside the input duration); start_in_track "
+            "optionally seeks into the music track itself before it "
+            "loops (seconds, inside the track duration) — use it to "
+            "start a short clip part-way through a long track. "
             "sound_effects: a list of {file, start, volume?} clips played "
             "additively on top of the audio at start (seconds; must be "
             "inside the input duration). images: a list of {file, start, "
@@ -341,7 +374,7 @@ def register(server: MCPServer) -> None:
             "top-right); width_pct is the box width as a percent of the "
             "frame width (5-100, default 30, embed mode only); end is "
             "optional and clamps to the input duration. All resource files "
-            "must live under input/footage/ or input/resources/<category>/. "
+            "must live under input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). "
             "Output is a bare filename inside output/ (default: <input stem>"
             "_composed.mp4) and is never overwritten."
         ),
@@ -390,8 +423,10 @@ def register(server: MCPServer) -> None:
         # the endless music keeps amix=duration=longest spinning forever, and
         # overlay's output runs for the longest input, so an uncapped image
         # would stretch the result past the video. The music cap carries a
-        # +1s margin (the graph re-trims to the video duration anyway); image
-        # caps use exactly the video duration so the overlay output is never
+        # +1s margin (the graph re-trims to the video duration anyway) and,
+        # when ``start_in_track`` seeks into the track, enough loop
+        # iterations to supply the full video duration; image caps use
+        # exactly the video duration so the overlay output is never
         # stretched beyond it.
         argv = [
             "-hide_banner", "-loglevel", "error", "-n",
@@ -400,9 +435,22 @@ def register(server: MCPServer) -> None:
         filters: list[str] = []
         next_index = 1
         if music_spec is not None:
+            track_start = music_spec["start_in_track"]
+            if track_start > 0:
+                # Seek into the looped track and keep looping from there.
+                # Cap generously: a seek near the end of a short track needs
+                # many loop iterations to supply the video duration, and
+                # the +1s margin covers the atrim window's edge.
+                track_duration = _probe_summary(music_spec["path"])["format"].get(
+                    "duration_seconds"
+                ) or duration
+                loops = math.ceil(duration / max(track_duration - track_start, 1e-9))
+                cap = track_start + loops * track_duration + 1.0
+            else:
+                cap = duration + 1.0
             argv += [
                 "-stream_loop", "-1",
-                "-t", f"{duration + 1.0:.3f}",
+                "-t", f"{cap:.3f}",
                 "-i", str(music_spec["path"]),
             ]
             music_spec["index"] = next_index
@@ -437,7 +485,14 @@ def register(server: MCPServer) -> None:
         # mode it does not. Sound effects always layer on top.
         audio_sources: list[str] = []
         if music_spec is not None:
-            chain = f"atrim=0:{duration},asetpts=PTS-STARTPTS"
+            track_start = music_spec["start_in_track"]
+            if track_start > 0:
+                chain = (
+                    f"atrim={track_start}:{track_start + duration},"
+                    "asetpts=PTS-STARTPTS"
+                )
+            else:
+                chain = f"atrim=0:{duration},asetpts=PTS-STARTPTS"
             if music_spec["start"] > 0:
                 chain += f",adelay={int(round(music_spec['start'] * 1000))}:all=1"
             chain += f",volume={music_spec['volume']}"

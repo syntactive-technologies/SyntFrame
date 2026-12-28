@@ -31,22 +31,28 @@ GAP_PROJECT = "___rc_gap"
 SILENT_PROJECT = "___rc_silent"
 AUDIO_ONLY_PROJECT = "___rc_audio_only"
 TWICE_PROJECT = "___rc_twice"
+COLOR_PROJECT = "___rc_color"
 
 FIXTURE_A = "___rc_a.mp4"  # 2 s, 320x240@25, 440 Hz sine (audio+video)
 FIXTURE_B = "___rc_b.mp4"  # 2 s, 640x480@10, 880 Hz sine (incompatible)
 FIXTURE_C = "___rc_c.mp4"  # 2 s, 320x240@25, video only (no audio)
 FIXTURE_D = "___rc_d.mp3"  # 2 s audio only
+FIXTURE_RED = "___rc_red.mp4"   # 2 s, 320x240@25, solid red, 440 Hz sine
+FIXTURE_BLUE = "___rc_blue.mp4" # 2 s, 320x240@25, solid blue, 880 Hz sine
 
 FIXTURE_A_POSIX = f"input/footage/{FIXTURE_A}"
 FIXTURE_B_POSIX = f"input/footage/{FIXTURE_B}"
 FIXTURE_C_POSIX = f"input/footage/{FIXTURE_C}"
 FIXTURE_D_POSIX = f"input/footage/{FIXTURE_D}"
+FIXTURE_RED_POSIX = f"input/footage/{FIXTURE_RED}"
+FIXTURE_BLUE_POSIX = f"input/footage/{FIXTURE_BLUE}"
 
 OUT_LAYERED = "___rc_proj_composite.mp4"  # all clips, default name
 OUT_SUBSET = "___rc_subset.mp4"           # clip_1 only
 OUT_GAP = "___rc_gap_composite.mp4"
 OUT_SILENT = "___rc_silent_composite.mp4"
 OUT_TWICE = "___rc_twice_composite.mp4"
+OUT_COLOR = "___rc_color_composite.mp4"
 
 
 def _first(text: str) -> str:
@@ -103,6 +109,26 @@ def clips(media) -> dict[str, Path]:
                 "-c:a", "libmp3lame", "-b:a", "128k",
             ],
             dest="footage", name=FIXTURE_D, timeout=120,
+        ),
+        "red": media.generate(
+            [
+                "-f", "lavfi", "-i", "color=c=red:size=320x240:rate=25:duration=2",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k",
+                "-shortest",
+            ],
+            dest="footage", name=FIXTURE_RED, timeout=120,
+        ),
+        "blue": media.generate(
+            [
+                "-f", "lavfi", "-i", "color=c=blue:size=320x240:rate=25:duration=2",
+                "-f", "lavfi", "-i", "sine=frequency=880:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k",
+                "-shortest",
+            ],
+            dest="footage", name=FIXTURE_BLUE, timeout=120,
         ),
     }
 
@@ -387,3 +413,100 @@ def test_render_audio_only_project_rejected(call, call_error, clips) -> None:
     )
     text = call_error("render_composite", {"name": AUDIO_ONLY_PROJECT})
     assert "no usable video" in text or "video" in text.lower(), _first(text)
+
+
+def _chroma_at(video_path: Path, seconds: float) -> dict[str, float]:
+    """Mean YAVG/UAVG/VAVG of the first second of *video_path* at *seconds*.
+
+    Same ``signalstats`` + relative metadata-file pattern as
+    ``_mean_luma_at``. Pure red measures VAVG ~255 / UAVG ~85; pure blue
+    measures UAVG ~255 / VAVG ~107, so chroma separates solid colors
+    that luma alone cannot.
+    """
+    meta_name = f".tmp_chroma_{os.getpid()}_{int(round(seconds * 10))}.txt"
+    try:
+        runner.run_ffmpeg(
+            [
+                "-hide_banner", "-loglevel", "error",
+                "-ss", f"{seconds}",
+                "-t", "1",
+                "-i", str(video_path),
+                "-vf", "signalstats,metadata=print:file=" + meta_name,
+                "-f", "null", "-",
+            ],
+            timeout=120,
+        )
+        text = Path(meta_name).read_text(encoding="utf-8")
+    finally:
+        Path(meta_name).unlink(missing_ok=True)
+    out: dict[str, float] = {}
+    for key in ("YAVG", "UAVG", "VAVG"):
+        values = [
+            float(value)
+            for value in re.findall(
+                rf"lavfi\.signalstats\.{key}=([0-9.]+)", text
+            )
+        ]
+        if not values:
+            raise AssertionError(
+                f"no {key} samples captured for {video_path} @ {seconds}s"
+            )
+        out[key] = sum(values[:5]) / len(values[:5])
+    return out
+
+
+def test_color_layer_project_setup(call, clips) -> None:
+    # Red base on track_1 from frame 0; blue on a second video track from
+    # frame 25 (1.0 s) — parallel tracks, overlapping in time.
+    call("create_timeline_project", {"name": COLOR_PROJECT})
+    overlay = call(
+        "add_timeline_track", {"name": COLOR_PROJECT, "kind": "video"}
+    )
+    assert overlay["track"]["id"] == "track_3", json.dumps(overlay)
+    clip1 = call(
+        "add_timeline_clip",
+        {"name": COLOR_PROJECT, "path": FIXTURE_RED_POSIX},
+    )
+    clip2 = call(
+        "add_timeline_clip",
+        {
+            "name": COLOR_PROJECT,
+            "path": FIXTURE_BLUE_POSIX,
+            "track": "track_3",
+            "start_frame": 25,
+        },
+    )
+    assert (
+        clip1["clip"]["id"] == "clip_1"
+        and clip2["clip"]["id"] == "clip_2"
+        and clip2["clip"]["track"] == "track_3"
+        and clip2["clip"]["start_frame"] == 25
+    ), json.dumps([clip1, clip2])
+
+
+def test_render_color_layers_top_track_wins(call, clips) -> None:
+    # End-to-end parallel-track compositing: before frame 25 only the red
+    # base shows; during the overlap the top (blue) track covers it; after
+    # red ends at 2.0 s only blue remains until frame 75 (3.0 s).
+    payload = call("render_composite", {"name": COLOR_PROJECT})
+    summary = _probe_output(OUT_COLOR)
+    video = summary.get("video") or []
+    duration = payload.get("output_duration_seconds")
+    assert (
+        payload["output"] == f"output/{OUT_COLOR}"
+        and duration is not None
+        and 2.9 <= duration <= 3.1
+        and payload["plan"]["total_frames"] == 75
+        and payload["plan"]["audio_input_count"] == 2
+        and len(payload["plan"]["video_layers"]) == 2
+        and len(video) == 1
+        and video[0].get("width") == 320
+        and video[0].get("height") == 240
+    ), json.dumps(payload)
+    out_path = project.OUTPUT_DIR / OUT_COLOR
+    base_only = _chroma_at(out_path, 0.5)
+    assert base_only["VAVG"] > 200 and base_only["UAVG"] < 150, base_only
+    overlap = _chroma_at(out_path, 1.5)
+    assert overlap["UAVG"] > 200 and overlap["VAVG"] < 170, overlap
+    tail = _chroma_at(out_path, 2.5)
+    assert tail["UAVG"] > 200 and tail["VAVG"] < 170, tail

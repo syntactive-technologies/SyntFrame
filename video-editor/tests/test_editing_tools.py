@@ -14,12 +14,15 @@ Run: pytest tests/test_editing_tools.py
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
 
 import pytest
 
 from video_editor import project
 from video_editor.media import probe as probe_mod
+from video_editor.tools import runner
 
 FIXTURE_A = "___edit_a.mp4"  # 2 s, 320x240@25, 440 Hz sine (audio+video)
 FIXTURE_B = "___edit_b.mp4"  # 2 s, 640x480@10, 880 Hz sine (incompatible)
@@ -37,6 +40,9 @@ OUT_CONCAT_COPY = "___edit_concat_copy.mp4"
 OUT_CONCAT_REENCODE = "___edit_concat_reencode.mp4"
 OUT_CONCAT_SILENT = "___edit_concat_silent.mp4"
 OUT_CONCAT_DEFAULT = "___edit_a_concat.mp4"
+OUT_CONCAT_FIRST = "___edit_concat_first.mp4"
+OUT_CONCAT_MAX = "___edit_concat_max.mp4"
+OUT_CONCAT_FIT = "___edit_concat_fit.mp4"
 PRODUCED_OUTPUTS = [
     OUT_TRIM_DEFAULT,
     OUT_TRIM_EXPLICIT,
@@ -44,6 +50,9 @@ PRODUCED_OUTPUTS = [
     OUT_CONCAT_COPY,
     OUT_CONCAT_REENCODE,
     OUT_CONCAT_SILENT,
+    OUT_CONCAT_FIRST,
+    OUT_CONCAT_MAX,
+    OUT_CONCAT_FIT,
 ]
 
 
@@ -350,6 +359,115 @@ def test_concat_refuses_overwrite(call, call_error, clips) -> None:
         {"inputs": [FIXTURE_A_POSIX, FIXTURE_A_POSIX], "output_name": OUT_CONCAT_COPY},
     )
     assert "already exists" in text, _first(text)
+
+
+def _region_luma(video_path: Path, x: int, y: int, w: int = 32, h: int = 32,
+                 seconds: float = 0.5) -> float:
+    """Mean luma (YAVG) of a cropped region of *video_path* at *seconds*.
+
+    Mirrors ``test_render_composite._mean_luma_at``: ``signalstats`` plus a
+    relative ``metadata=print`` file. Black pad measures 0; ``testsrc``
+    measures well above 20.
+    """
+    meta_name = f".tmp_luma_{os.getpid()}_{int(round(seconds * 10))}.txt"
+    try:
+        runner.run_ffmpeg(
+            [
+                "-hide_banner", "-loglevel", "error",
+                "-ss", f"{seconds}",
+                "-t", "1",
+                "-i", str(video_path),
+                "-vf", f"crop={w}:{h}:{x}:{y},signalstats,metadata=print:file="
+                       + meta_name,
+                "-f", "null", "-",
+            ],
+            timeout=120,
+        )
+        text = Path(meta_name).read_text(encoding="utf-8")
+    finally:
+        Path(meta_name).unlink(missing_ok=True)
+    values = [
+        float(value)
+        for value in re.findall(r"lavfi\.signalstats\.YAVG=([0-9.]+)", text)
+    ]
+    if not values:
+        raise AssertionError(f"no YAVG samples for {video_path} @ {seconds}s")
+    return sum(values[:5]) / len(values[:5])
+
+
+def _concat_geometry(payload: dict, out_name: str) -> dict:
+    out = probe_mod.probe_media(project.OUTPUT_DIR / out_name)
+    return out["video"][0]
+
+
+def test_concat_geometry_first_is_default(call, clips) -> None:
+    payload = call(
+        "concatenate_videos",
+        {
+            "inputs": [FIXTURE_A_POSIX, FIXTURE_B_POSIX],
+            "output_name": OUT_CONCAT_FIRST,
+        },
+    )
+    video = _concat_geometry(payload, OUT_CONCAT_FIRST)
+    assert (
+        payload["method"] == "re-encode"
+        and payload["geometry"] == "first"
+        and video["width"] == 320
+        and video["height"] == 240
+    ), json.dumps(payload)
+
+
+def test_concat_geometry_max(call, clips) -> None:
+    payload = call(
+        "concatenate_videos",
+        {
+            "inputs": [FIXTURE_A_POSIX, FIXTURE_B_POSIX],
+            "output_name": OUT_CONCAT_MAX,
+            "geometry": "max",
+        },
+    )
+    video = _concat_geometry(payload, OUT_CONCAT_MAX)
+    assert (
+        payload["method"] == "re-encode"
+        and payload["geometry"] == "max"
+        and video["width"] == 640
+        and video["height"] == 480
+    ), json.dumps(payload)
+
+
+def test_concat_geometry_fit_keeps_small_clip_native(call, clips) -> None:
+    payload = call(
+        "concatenate_videos",
+        {
+            "inputs": [FIXTURE_A_POSIX, FIXTURE_B_POSIX],
+            "output_name": OUT_CONCAT_FIT,
+            "geometry": "fit",
+        },
+    )
+    out_path = project.OUTPUT_DIR / OUT_CONCAT_FIT
+    video = _concat_geometry(payload, OUT_CONCAT_FIT)
+    assert (
+        payload["method"] == "re-encode"
+        and payload["geometry"] == "fit"
+        and video["width"] == 640
+        and video["height"] == 480
+    ), json.dumps(payload)
+    # FIXTURE_A (320x240) sits unscaled, centered in the 640x480 canvas:
+    # the corner is black pad and the clip's center shows testsrc.
+    assert _region_luma(out_path, 0, 0) < 20, "corner should be black pad"
+    assert _region_luma(out_path, 304, 224) > 20, "center should show the clip"
+
+
+def test_concat_geometry_invalid(call, call_error, clips) -> None:
+    text = call_error(
+        "concatenate_videos",
+        {
+            "inputs": [FIXTURE_A_POSIX, FIXTURE_B_POSIX],
+            "output_name": "___edit_concat_bad.mp4",
+            "geometry": "stretch",
+        },
+    )
+    assert "geometry must be" in text, _first(text)
 
 
 # ---------------------------------------------------------------------------

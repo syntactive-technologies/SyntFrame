@@ -217,6 +217,7 @@ def run_concat(
     summaries: list[dict[str, Any]],
     out_path: Path,
     trims: list[tuple[float, float | None] | None] | None = None,
+    geometry: str = "first",
 ) -> str:
     """Join *inputs* into *out_path* using the D-013 strategy.
 
@@ -225,7 +226,13 @@ def run_concat(
     ``(start_seconds, end_seconds)`` where ``end_seconds`` may be ``None``
     for "to the end of the file"; a trim is applied frame-accurately and
     forces the re-encode path, because a stream-copy concat can only cut on
-    container boundaries. Returns the join method actually used: ``"copy"``
+    container boundaries. *geometry* selects the re-encode canvas: ``"first"``
+    (default) normalizes to the first input's geometry, scaling up or down;
+    ``"max"`` uses the largest width/height across inputs, scaling up or
+    down; ``"fit"`` uses the largest width/height but never upscales a clip
+    — smaller clips stay at native size, centered on a black canvas.
+    Stream-copy joins have identical geometry by definition, so *geometry*
+    has no effect there. Returns the join method actually used: ``"copy"``
     (stream copy via the concat demuxer) or ``"re-encode"`` (normalizing
     filter_complex). Raises ToolError on an anticipated failure (D-011);
     out_path must not exist yet (the ``-n`` flag enforces D-003).
@@ -238,12 +245,12 @@ def run_concat(
             f"got {len(trims)}"
         )
     if any(trim is not None for trim in trims):
-        _concat_reencode(inputs, summaries, out_path, trims)
+        _concat_reencode(inputs, summaries, out_path, trims, geometry=geometry)
         return "re-encode"
     if concat_compatible(summaries):
         _concat_copy(inputs, out_path)
         return "copy"
-    _concat_reencode(inputs, summaries, out_path)
+    _concat_reencode(inputs, summaries, out_path, geometry=geometry)
     return "re-encode"
 
 
@@ -275,19 +282,39 @@ def _concat_reencode(
     summaries: list[dict[str, Any]],
     out_path: Path,
     trims: list[tuple[float, float | None] | None] | None = None,
+    geometry: str = "first",
 ) -> None:
     """Normalizing re-encode join via filter_complex (inputs differ or trims)."""
+    if geometry not in ("first", "max", "fit"):
+        raise ToolError(
+            f"geometry must be 'first', 'max' or 'fit', got {geometry!r}"
+        )
     if trims is None:
         trims = [None] * len(inputs)
     reference = summaries[0]["video"][0]
-    width = reference["width"]
-    height = reference["height"]
     fps = reference["fps"]
-    if not width or not height:
-        raise ToolError(
-            "could not determine the resolution of the first input; "
-            "joining inputs needs probeable video geometry to normalize"
-        )
+    if geometry == "first":
+        width = reference["width"]
+        height = reference["height"]
+        if not width or not height:
+            raise ToolError(
+                "could not determine the resolution of the first input; "
+                "joining inputs needs probeable video geometry to normalize"
+            )
+    else:
+        # "max" / "fit": canvas is the largest width/height across inputs.
+        # A clip without probeable geometry cannot be placed on that canvas.
+        dimensions = [
+            (summary["video"][0]["width"], summary["video"][0]["height"])
+            for summary in summaries
+        ]
+        if any(not w or not h for w, h in dimensions):
+            raise ToolError(
+                f"geometry={geometry!r} needs probeable video geometry for "
+                "every input"
+            )
+        width = max(w for w, _ in dimensions)
+        height = max(h for _, h in dimensions)
 
     filters: list[str] = []
     any_audio = any(summary["audio"] for summary in summaries)
@@ -306,9 +333,21 @@ def _concat_reencode(
         else:
             v_trim = ""
             a_trim = ""
+        if geometry == "fit":
+            # Never upscale: cap each dimension at the canvas size, then pad.
+            # The commas live inside single quotes so the filtergraph parser
+            # passes them through to the expression evaluator.
+            scale = (
+                f"scale=w='min({width},iw)':h='min({height},ih)':"
+                f"force_original_aspect_ratio=decrease"
+            )
+        else:
+            scale = (
+                f"scale={width}:{height}:"
+                f"force_original_aspect_ratio=decrease"
+            )
         chain = (
-            f"[{index}:v]{v_trim}scale={width}:{height}:"
-            f"force_original_aspect_ratio=decrease,"
+            f"[{index}:v]{v_trim}{scale},"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
         )
         if fps:

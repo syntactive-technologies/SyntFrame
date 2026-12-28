@@ -358,7 +358,8 @@ def register(server: MCPServer) -> None:
             "release and is rejected today. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is preserved. "
             "Inputs must live under input/footage/ or input/resources/"
-            "<category>/. Output is a bare filename inside output/ (default: "
+            "<category>/, or output/ (earlier renders chain in). Output is "
+            "a bare filename inside output/ (default: "
             "<input stem>_captions.mp4) and is never overwritten."
         ),
     )

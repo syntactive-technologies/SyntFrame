@@ -23,8 +23,8 @@ Conventions reused from the existing codebase:
 * per-input normalization follows ``tools.common._concat_reencode``
   (``atrim``, ``asetpts=PTS-STARTPTS``, ``aresample``,
   ``aformat=sample_fmts=fltp:channel_layouts=stereo``);
-* placement follows the M6.0b video builder (``setpts``/``asetpts``
-  timestamp offsets, not millisecond delays), and mixing follows
+* placement uses ``adelay`` (the same mechanism as
+  ``tools.overlay_video`` / ``tools.compose_media``), and mixing follows
   ``tools.compose_media`` / ``tools.overlay_video`` (``amix`` with
   ``duration=longest:normalize=0`` so per-clip volumes are faithful).
 
@@ -49,18 +49,19 @@ Each audio input chain, in plan order:
    source frames are project frames when the clip has no video stream).
    ``source_out_frame`` is the exclusive end frame; when it is ``None``
    the trim runs to the end of the source;
-2. ``asetpts=PTS-STARTPTS+<offset>/TB`` -- resets the trimmed timestamps
-   and shifts the clip to its timeline position, where ``<offset>`` is
-   ``timeline_start_frame / plan.fps``. The offset is divided by ``TB``
-   because filter-expression constants are in timebase units, not
-   seconds (a bare ``+<offset>`` shifts by only that many ticks and the
-   clip plays at t=0). The offset is a timestamp, not a millisecond
-   delay, so placement is as fine as the output sample rate allows
-   (the audio filter timebase is 1/sample rate) and fractional project
-   fps values such as 29.97 are handled exactly;
-   each offset is derived absolutely from its frame, so errors never
-   accumulate across clips. ``amix`` pads with silence before the
-   clip's first timestamp, and the silence base anchors t=0;
+2. ``asetpts=PTS-STARTPTS`` followed by ``adelay=<ms>:all=1`` (omitted
+   when the offset is 0) -- resets the trimmed timestamps and shifts
+   the clip to its timeline position. ``<ms>`` is
+   ``timeline_start_frame / plan.fps`` in milliseconds, rounded to the
+   nearest millisecond from the exact frame/fps fraction; each offset
+   is derived absolutely from its frame, so rounding never accumulates
+   across clips. A ``asetpts=PTS-STARTPTS+<offset>/TB`` timestamp shift
+   was used originally but was empirically neutralized by this FFmpeg
+   build (offset clips played at t=0 and were then cut off by the final
+   ``atrim``), so placement uses the ``adelay`` mechanism that
+   ``overlay_video`` and ``compose_media`` already rely on. ``amix``
+   pads with silence before the clip's first timestamp, and the
+   silence base anchors t=0;
 3. ``aresample``/``aformat`` -- resamples to ``plan.sample_rate_hz``
    and normalizes to ``fltp``/``stereo``;
 4. ``volume=<clip volume>`` -- applied exactly as recorded on the clip
@@ -325,23 +326,33 @@ def _audio_chain(
 ) -> str:
     """Trim, place, resample, and level one audio input.
 
-    Placement uses an ``asetpts`` timestamp offset rather than
-    ``adelay``: the offset is emitted at microsecond precision from an
-    exact frame/fps fraction, and FFmpeg converts it to the nearest
-    sample in the audio filter timebase. Millisecond delays would
-    quantize every clip start to whole milliseconds (up to 0.5 ms of
-    error, and a systematic bias at fractional rates such as 29.97 fps).
+    Placement uses ``adelay=<ms>:all=1`` after ``asetpts=PTS-STARTPTS``,
+    mirroring ``overlay_video`` and ``compose_media``. The delay is
+    computed from the exact frame/fps fraction and rounded to the
+    nearest millisecond (at most 0.5 ms of error, derived absolutely
+    from the clip's own frame so it never accumulates). An
+    ``asetpts=PTS-STARTPTS+<offset>/TB`` timestamp shift was used
+    originally, but this FFmpeg build silently neutralizes it (verified
+    with two-tone fixtures: offset clips play at t=0), so the delay
+    mechanism is used instead. Zero-offset chains omit ``adelay``.
     """
     trim_spec = f"start={_format_seconds(audio.source_in_frame, trim_fps)}"
     if audio.source_out_frame is not None:
         trim_spec += f":end={_format_seconds(audio.source_out_frame, trim_fps)}"
-    offset = _format_seconds(audio.timeline_start_frame, project_fps)
-    parts = [
-        f"[{audio.input_index}:a]atrim={trim_spec},asetpts=PTS-STARTPTS+{offset}/TB",
-        f"aresample={sample_rate}",
-        "aformat=sample_fmts=fltp:channel_layouts=stereo",
-        f"volume={float(audio.volume):g}",
-    ]
+    delay_ms = round(
+        (Fraction(audio.timeline_start_frame, 1) / Fraction(str(project_fps)))
+        * 1000
+    )
+    parts = [f"[{audio.input_index}:a]atrim={trim_spec},asetpts=PTS-STARTPTS"]
+    if delay_ms:
+        parts.append(f"adelay={delay_ms}:all=1")
+    parts.extend(
+        [
+            f"aresample={sample_rate}",
+            "aformat=sample_fmts=fltp:channel_layouts=stereo",
+            f"volume={float(audio.volume):g}",
+        ]
+    )
     return ",".join(parts) + f"[{label}]"
 
 

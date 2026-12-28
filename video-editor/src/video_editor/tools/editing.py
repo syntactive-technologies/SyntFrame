@@ -54,7 +54,7 @@ def register(server: MCPServer) -> None:
             "output/. The segment [start, end) is re-encoded frame accurately "
             "(libx264 CRF 18 + AAC 192k); 'end' must be greater than 'start' "
             "and not beyond the input's duration. Inputs must live under "
-            "input/footage/ or input/resources/<category>/. Output is a bare "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a bare "
             "filename inside output/ (default: <input stem>_trimmed.mp4) and "
             "is never overwritten."
         ),
@@ -103,15 +103,22 @@ def register(server: MCPServer) -> None:
             "output/. When all inputs are compatible (same video codec, "
             "resolution, frame rate, pixel format, and the same audio codec/"
             "channels/sample rate) the join is a stream copy; otherwise the "
-            "inputs are re-encoded and normalized to the first input's "
-            "geometry. Inputs must live under input/footage/ or "
-            "input/resources/<category>/. Output is a bare filename inside "
-            "output/ (default: <first stem>_concat.mp4) and is never "
-            "overwritten."
+            "inputs are re-encoded. <geometry> selects the re-encode "
+            "canvas (stream-copy joins ignore it): 'first' (default) "
+            "normalizes to the first input's geometry, scaling up or "
+            "down; 'max' uses the largest width/height across inputs, "
+            "scaling up or down; 'fit' uses the largest width/height but "
+            "never upscales — smaller inputs stay at native size, "
+            "centered on a black canvas. Inputs must live under "
+            "input/footage/ or input/resources/<category>/, or output/ (earlier renders chain in). Output is a "
+            "bare filename inside output/ (default: <first stem>_concat.mp4) "
+            "and is never overwritten."
         ),
     )
     def concatenate_videos(
-        inputs: list[str], output_name: str | None = None
+        inputs: list[str],
+        output_name: str | None = None,
+        geometry: str = "first",
     ) -> dict[str, Any]:
         if len(inputs) < 2:
             raise ToolError(
@@ -129,12 +136,13 @@ def register(server: MCPServer) -> None:
         out_path = _resolve_output(
             output_name, default=_default_concat_name(resolved_inputs[0])
         )
-        method = run_concat(resolved_inputs, summaries, out_path)
+        method = run_concat(resolved_inputs, summaries, out_path, geometry=geometry)
         result = _render_result(
             resolved_inputs[0], out_path,
             sources=resolved_inputs, tool="concatenate_videos",
         )
         result["method"] = method
+        result["geometry"] = geometry
         result["inputs"] = [_rel(path) for path in resolved_inputs]
         result["count"] = len(resolved_inputs)
         return result

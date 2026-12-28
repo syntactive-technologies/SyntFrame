@@ -102,7 +102,9 @@ required (D-009); the MCP host config points `command` at the venv Python and
 
 1. Relative arguments resolve against the project root (`video-editor/`).
 2. Inputs resolve inside `input/footage/` or `input/resources/<cat>/`;
-   the resolved real path must stay under the project root
+   media tools additionally accept previous renders under `output/` as
+   chain inputs (D-020, via `resolve_chain_input`). The resolved real path
+   must stay under the project root
    (`Path.resolve()` + `is_relative_to` check — catches `..` and symlink
    escapes).
 3. Absolute paths outside the root are rejected; absolute paths inside the

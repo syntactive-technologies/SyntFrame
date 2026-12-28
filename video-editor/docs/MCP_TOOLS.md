@@ -52,7 +52,7 @@ Probe one input media file with ffprobe and return a typed summary.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `path` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `path` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 
 **Returns:** `{path, size_bytes, format, video, audio, other_streams}` — the
 shared probe summary (see Conventions) plus the project-relative `path` and the
@@ -98,7 +98,7 @@ segment is re-encoded frame accurately (libx264/aac; see DECISIONS.md D-013).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `start` | number | Seconds, `>= 0`, finite. |
 | `end` | number | Seconds, `> start`, finite, not beyond the input's probed duration. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_trimmed.mp4` (D-015). |
@@ -149,7 +149,7 @@ No video re-encode — the frame is extracted directly.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `time_seconds` | number | Optional; seconds of the frame to grab (default `1.0`; `null` uses the default). `>= 0`, finite; clamped to the input's duration. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_thumb.png` (D-015). |
 
@@ -169,7 +169,7 @@ in a grid. No video re-encode.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `timestamps` | number[] | Non-empty list of seconds; finite, `>= 0`; each clamped to the input's last frame. |
 | `tile_width` | number | Optional; tile width in px (default `480`; `>= 2`). |
 | `columns` | number | Optional; tiles per row (default `min(len(timestamps), 4)`; `>= 1`). |
@@ -194,7 +194,7 @@ Adjust brightness, contrast, and saturation with FFmpeg's `eq` filter.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `brightness` | number | `[-1, 1]`, default `0`. |
 | `contrast` | number | `[0, 2]`, default `1`. |
 | `saturation` | number | `[0, 3]`, default `1`; `0` produces grayscale. |
@@ -214,7 +214,7 @@ Scale the audio volume of an input clip. The video stream is copied untouched.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `volume` | number | Multiplier `>= 0`: `1.0` keeps the original, `0.5` halves it, `0` mutes, `2.0` doubles. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_volume.mp4` (D-015). |
 
@@ -232,7 +232,7 @@ Fade the video (and the audio, when present) in from black and/or out to black.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `fade_in` | number | Seconds of fade-in starting at `0`; `>= 0`, default `0`. |
 | `fade_out` | number | Seconds of fade-out ending at the input's duration; `>= 0`, default `0`. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_fade.mp4` (D-015). |
@@ -253,7 +253,7 @@ Resize a video to a new width and/or height.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `width` | number | Optional; target width in px, integer `>= 2`. |
 | `height` | number | Optional; target height in px, integer `>= 2`. |
 | `fps` | number | Optional (M5.4); target frame rate, a number `> 0`. Omit to preserve the source frame rate. |
@@ -278,7 +278,7 @@ Crop a rectangular region out of a video, optionally rescaling the crop.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `x` | number | Top-left x of the crop box, integer `>= 0`. |
 | `y` | number | Top-left y of the crop box, integer `>= 0`. |
 | `width` | number | Crop width, integer `>= 2`. |
@@ -302,7 +302,7 @@ Apply a Gaussian blur to the whole frame (`gblur`).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `sigma` | number | Optional; blur strength in px, `> 0` and `<= 100` (default `5.0`; `null` uses the default). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_blurred.mp4` (D-015). |
 
@@ -322,7 +322,7 @@ colors are not sharpened).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `amount` | number | Optional; sharpen strength, `> 0` and `<= 5` (default `1.0`; `null` uses the default). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_sharpened.mp4` (D-015). |
 
@@ -342,7 +342,7 @@ of `atempo` stages, each within `[0.5, 2.0]`).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `factor` | number | Speed multiplier: `1.0` keeps the duration, `2.0` is twice as fast, `0.5` twice as slow. Must be between `0.1` and `10`. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_speed.mp4` (D-015). |
 
@@ -363,7 +363,7 @@ height).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `angle` | integer | Must be one of `90`, `180`, `270` degrees. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_rotated.mp4` (D-015). |
 
@@ -382,7 +382,7 @@ Mirror the frame horizontally (`hflip`) and/or vertically (`vflip`).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `horizontal` | boolean | Optional; mirror left-to-right (default `false`). |
 | `vertical` | boolean | Optional; mirror top-to-bottom (default `false`). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_flipped.mp4` (D-015). |
@@ -402,7 +402,7 @@ Add black bars (letterbox or pillarbox) with a centered `pad` filter.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `width` | integer | Optional; target frame width in px (at least one of `width`/`height`; the missing dimension is derived from the source aspect ratio, rounded even). |
 | `height` | integer | Optional; target frame height in px. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_letterboxed.mp4` (D-015). |
@@ -425,7 +425,7 @@ Darken the corners with the `vignette` filter.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `angle` | number | Optional; vignette angle in radians, `> 0` and `<= pi` (default `pi/5`; `null` uses the default). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_vignette.mp4` (D-015). |
 
@@ -444,7 +444,7 @@ Shift the color temperature with the `colortemperature` filter.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `temperature` | number | Optional; target color temperature in kelvin, `1000`–`40000` (default `6500`, roughly neutral — lower warms the image, higher cools it; `null` uses the default). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_color_temp.mp4` (D-015). |
 
@@ -463,7 +463,7 @@ Normalize the loudness of the audio track with `loudnorm` (audio-only).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain an audio stream. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain an audio stream. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_loudnorm.mp4` (D-015). |
 
 Behavior: the video stream is stream-copied (`-c:v copy`); only the audio is
@@ -480,7 +480,7 @@ Add an echo to the audio track (FFmpeg `aecho`, audio-only).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain an audio stream. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain an audio stream. |
 | `in_delay_ms` | integer | Primary echo delay in ms, `1`–`10000` (default `800`). |
 | `decay` | number | Primary reflection intensity, `> 0` and `<= 1` (default `0.88`). |
 | `out_delay_ms` | integer | Secondary echo delay in ms, `1`–`10000` (default `60`). |
@@ -505,7 +505,7 @@ Apply film grain with the `noise` filter.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `strength` | number | Grain strength, `1`–`100` (default `10`). |
 | `temporal` | boolean | Animate the grain per frame (default `true`; `false` keeps a static grain). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_grain.mp4` (D-015). |
@@ -527,7 +527,7 @@ Tint the image toward a color with the `colorize` filter (requires FFmpeg
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `hue` | number | Tint hue in degrees, `0`–`360` (default `20`). |
 | `saturation` | number | Tint intensity, `0`–`1` (default `1`). |
 | `lightness` | number | Tint lightness, `0`–`1` (default `0.5`). |
@@ -551,7 +551,7 @@ semantics `out = in^gamma` (red→y, green→u, blue→v plane order).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `gamma` | number | Base gamma, `0.1`–`9.99` (default `1`, neutral). |
 | `red` | number | Optional; red-channel gamma, `0.1`–`9.99` (defaults to `gamma`). |
 | `green` | number | Optional; green-channel gamma, `0.1`–`9.99` (defaults to `gamma`). |
@@ -575,7 +575,7 @@ Pixelate the image with a two-stage `scale` (neighbor downscale, upscale back).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain a video stream. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain a video stream. |
 | `factor` | integer | Pixel size in pixels, `2`–`64` (default `16`). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_pixelated.mp4` (D-015). |
 
@@ -595,7 +595,7 @@ Play the clip backwards with the `reverse` filter.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist, and contain a video stream. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain a video stream. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_reversed.mp4` (D-015). |
 
 Behavior: single re-encode (libx264 CRF 18 + AAC 192k); when the input has an
@@ -613,7 +613,7 @@ Apply several effects to one input in a single render.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`), `speed` (`factor 0.1–10`; audio uses an `atempo` chain), `rotate` (`angle` one of `90`/`180`/`270`), `flip` (`horizontal`/`vertical` booleans — at least one true), `letterbox` (`width` and/or `height` px; adds black bars, never crops), `vignette` (`angle` in radians, `0 < a <= pi`, default `pi/5`), `colortemperature` (`temperature` kelvin `1000`–`40000`, default `6500`; `color_temperature` is accepted as an alias), `loudnorm` (audio only), `echo` (`in_delay_ms`/`out_delay_ms` `1`–`10000`, `decay`/`out_decay` `> 0` and `<= 1`; audio only), `grain` (`strength` `1`–`100`, default `10`; `temporal` boolean, default `true`), `tint` (`hue` `0`–`360`, default `20`; `saturation`/`lightness` `0`–`1`, defaults `1`/`0.5`; requires FFmpeg ≥ 5.1), `gamma` (`gamma` `0.1`–`9.99`, default `1`; optional `red`/`green`/`blue` overrides, same range, defaulting to the base), `pixelate` (`factor` integer `2`–`64`, default `16`; requires a video stream), `reverse` (no parameters; reverses the audio too when a track is present; buffers the whole clip in memory). |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_combined.mp4` (D-015). |
 
@@ -697,7 +697,7 @@ Burn captions/subtitles into an input video with FFmpeg `drawtext`.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
 | `captions` | object[] | List of caption objects: required `text` (non-empty string), `start`, `end` (seconds; `end` is clamped to the input's duration, `start` must be before it). Optional per caption: `font` (installed font name like `arial`, `georgia bold`, `impact`, or a font file path), `size` (font height in px, 1–1000, default `64`), `color` (`#RRGGBB(AA)`, `0xRRGGBB(AA)`, or a named color; default white), `outline_width` (0–20, default `3`), `outline_color` (default black), `box_color` (optional background box behind the text), `align` (`top`/`center`/`bottom`, default `bottom`). Text is horizontally centered. The `effects` key is reserved for a future release and is rejected today. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_captions.mp4` (D-015). |
 
@@ -722,15 +722,15 @@ a single FFmpeg render (one re-encode).
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `input` | string | Must resolve under `input/footage/` or `input/resources/<category>/` and exist. |
-| `music` | object | Optional; `{file, mode?, volume?, start?}` — one background track. `mode`: `mix` (default) layers it over the video's existing audio; `replace` swaps the audio track for it. The track is looped to cover the full duration. `volume` 0–2 (default `0.5` in mix mode, `1.0` in replace mode). `start` optionally offsets where it enters. |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
+| `music` | object | Optional; `{file, mode?, volume?, start?, start_in_track?}` — one background track. `mode`: `mix` (default) layers it over the video's existing audio; `replace` swaps the audio track for it. The track is looped to cover the full duration. `volume` 0–2 (default `0.5` in mix mode, `1.0` in replace mode). `start` optionally delays where the music enters the video timeline (seconds, inside the input duration); `start_in_track` optionally seeks into the music track itself before it loops (seconds, inside the track duration) — use it to start a short clip part-way through a long track. |
 | `sound_effects` | object[] | Optional; `{file, start, volume?}` clips played additively on top of the audio at `start` (seconds; must be inside the input's duration). |
 | `images` | object[] | Optional; `{file, start, end?, mode?, position?, width_pct?}` stills shown over the footage. `mode`: `full` covers the whole frame (cover-cropped); `embed` (default) shows a picture-in-picture box. `position`: `top-left`/`top-right`/`bottom-left`/`bottom-right`/`center` (default `top-right`). `width_pct`: box width as a percent of the frame width (5–100, default `30`, embed mode only). `end` is optional and clamps to the input's duration. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_composed.mp4` (D-015). |
 
 Behavior: at least one of `music`/`sound_effects`/`images` is required. All
-resource files must live under `input/footage/` or
-`input/resources/<category>/`. Refuses to overwrite.
+resource files must live under `input/footage/`, `input/resources/<category>/`,
+or `output/` (earlier renders chain in). Refuses to overwrite.
 
 **Returns:** the shared render result (see Conventions) plus `music_mode` (when
 music is used), `sound_effect_count`, and `image_count`.
@@ -747,7 +747,7 @@ image embed mode, which only accepts stills (D-024).
 
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `background` | string | *(required)* | The base clip. Must resolve under `input/footage/` or `input/resources/<category>/` (earlier renders under `output/` work too) and have a video stream. |
+| `background` | string | *(required)* | The base clip. Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and have a video stream. |
 | `overlay` | string | *(required)* | The picture-in-picture clip, also requiring a video stream. |
 | `position` | string | `top-right` | `top-left` / `top-right` / `bottom-left` / `bottom-right` / `center`. |
 | `width` | number | *(none)* | Overlay box width in pixels (whole number, >= 2); must not exceed the background frame width. Provide at most one of `width` or `scale`. |
@@ -788,7 +788,7 @@ Read-only — nothing is written to `output/`.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `path` | string | Must live under `input/footage/` or `input/resources/<category>/`; files without an audio track are rejected. |
+| `path` | string | Must live under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in); files without an audio track are rejected. |
 
 Behavior: the first audio stream is decoded to mono 16-bit PCM at the analysis
 rate and analyzed in-process (`src/video_editor/media/audio_analysis.py`); the
@@ -1113,10 +1113,10 @@ reads `"renders in output/ are kept"`.
 ## Conventions
 
 - All paths in parameters are **relative to the project root** unless they are
-  absolute paths inside the root; anything else is rejected (D-005). Input paths
-  must live under `input/footage/` or `input/resources/<category>/` (the asset
-  registry and timeline tools additionally accept previous renders under
-  `output/` as chain inputs); output names must be bare filenames inside
+  absolute paths inside the root; anything else is rejected (D-005). Input
+  paths must live under `input/footage/`, `input/resources/<category>/`, or
+  `output/` (previous renders chain in as inputs, D-020); output names must
+  be bare filenames inside
   `output/` (no separators, traversal, or drive letters), and renders are never
   overwritten (D-003).
 - Durations are seconds (float). Default output names are deterministic —

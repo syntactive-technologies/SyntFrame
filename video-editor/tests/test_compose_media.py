@@ -42,6 +42,7 @@ FIX_IMG_POSIX = f"input/resources/images/{FIX_IMG}"
 OUT_MIX = "___comp_mix.mp4"
 OUT_REPLACE = "___comp_replace.mp4"
 OUT_START = "___comp_start.mp4"
+OUT_START_IN_TRACK = "___comp_start_in_track.mp4"
 OUT_SFX = "___comp_sfx.mp4"
 OUT_EMBED = "___comp_embed.mp4"
 OUT_FULL = "___comp_full.mp4"
@@ -200,6 +201,56 @@ def test_music_start_offset(call, clips) -> None:
         and (project.OUTPUT_DIR / OUT_START).is_file()
     )
     assert ok, json.dumps(payload)
+
+
+def test_music_start_in_track(call, clips) -> None:
+    # start_in_track seeks into the 5 s music track; 4.5 s is beyond the
+    # 2 s video duration, which `start` would reject — the two starts are
+    # independent. Combined with a timeline delay to exercise both.
+    payload = call(
+        "compose_media",
+        {
+            "input": FIX_A_POSIX,
+            "music": {
+                "file": FIX_BGM_POSIX,
+                "mode": "replace",
+                "start": 0.5,
+                "start_in_track": 4.5,
+            },
+            "output_name": OUT_START_IN_TRACK,
+        },
+    )
+    summary = probe_out(OUT_START_IN_TRACK)
+    ok = (
+        duration_ok(payload)
+        and (summary.get("audio") or []) != []
+        and (project.OUTPUT_DIR / OUT_START_IN_TRACK).is_file()
+    )
+    assert ok, json.dumps(payload)
+
+
+def test_start_in_track_beyond_track_duration(call_error, clips) -> None:
+    text = call_error(
+        "compose_media",
+        {
+            "input": FIX_A_POSIX,
+            "music": {"file": FIX_BGM_POSIX, "start_in_track": 5.0},
+            "output_name": OUT_OVERWRITE,
+        },
+    )
+    assert "beyond the music track duration" in text, _first(text)
+
+
+def test_start_in_track_negative(call_error, clips) -> None:
+    text = call_error(
+        "compose_media",
+        {
+            "input": FIX_A_POSIX,
+            "music": {"file": FIX_BGM_POSIX, "start_in_track": -1.0},
+            "output_name": OUT_OVERWRITE,
+        },
+    )
+    assert "must be >= 0" in text, _first(text)
 
 
 def test_sound_effects(call, clips) -> None:

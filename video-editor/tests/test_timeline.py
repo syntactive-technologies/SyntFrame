@@ -50,9 +50,12 @@ OUT_BUILD_MIXED = "___tl_mixed.mp4"             # clip_1 + clip_2 (re-encode)
 OUT_BUILD_SILENT = "___tl_silent.mp4"           # clip_1 + clip_3 (re-encode)
 OUT_BUILD_TRIMMED = "___tl_trimmed.mp4"         # clip_5 + clip_4 (trim -> re-encode)
 OUT_BUILD_TRIM_SILENT = "___tl_trim_silent.mp4"  # clip_6 + clip_1 (trim + silence)
+OUT_BUILD_GEOMETRY_FIT = "___tl_geom_fit.mp4"   # clip_1 + clip_2, geometry="fit"
+OUT_BUILD_GEOMETRY_MAX = "___tl_geom_max.mp4"   # clip_1 + clip_2, geometry="max"
 PRODUCED_OUTPUTS = [
     OUT_BUILD_DEFAULT, OUT_BUILD_MIXED, OUT_BUILD_SILENT,
     OUT_BUILD_TRIMMED, OUT_BUILD_TRIM_SILENT,
+    OUT_BUILD_GEOMETRY_FIT, OUT_BUILD_GEOMETRY_MAX,
 ]
 
 
@@ -591,3 +594,141 @@ def test_update_none_out_is_noop(call, clips) -> None:
         },
     )
     assert payload["clip"]["source_out_frame"] == 25, json.dumps(payload)
+
+
+# ---------------------------------------------------------------------------
+# build_timeline geometry
+# ---------------------------------------------------------------------------
+
+
+def _geom_project(call, clips):
+    """Fresh project holding FIXTURE_A (320x240) then FIXTURE_B (640x480)."""
+    call("create_timeline_project", {"name": "___tl_geom"})
+    first = call(
+        "add_timeline_clip", {"name": "___tl_geom", "path": FIXTURE_A_POSIX}
+    )
+    second = call(
+        "add_timeline_clip", {"name": "___tl_geom", "path": FIXTURE_B_POSIX}
+    )
+    return [first["clip"]["id"], second["clip"]["id"]]
+
+
+def test_build_geometry_fit(call, clips) -> None:
+    clip_ids = _geom_project(call, clips)
+    payload = call(
+        "build_timeline",
+        {
+            "name": "___tl_geom",
+            "clip_ids": clip_ids,
+            "output_name": OUT_BUILD_GEOMETRY_FIT,
+            "geometry": "fit",
+        },
+    )
+    out = probe_mod.probe_media(project.OUTPUT_DIR / OUT_BUILD_GEOMETRY_FIT)
+    video = out["video"][0]
+    assert (
+        payload["method"] == "re-encode"
+        and payload["geometry"] == "fit"
+        and video["width"] == 640
+        and video["height"] == 480
+    ), json.dumps(payload)
+
+
+def test_build_geometry_max(call, clips) -> None:
+    # Reuse the project from test_build_geometry_fit; its clips persist.
+    data = call("get_timeline_project", {"name": "___tl_geom"})
+    clip_ids = [clip["id"] for clip in data["clips"]]
+    payload = call(
+        "build_timeline",
+        {
+            "name": "___tl_geom",
+            "clip_ids": clip_ids,
+            "output_name": OUT_BUILD_GEOMETRY_MAX,
+            "geometry": "max",
+        },
+    )
+    out = probe_mod.probe_media(project.OUTPUT_DIR / OUT_BUILD_GEOMETRY_MAX)
+    video = out["video"][0]
+    assert (
+        payload["method"] == "re-encode"
+        and payload["geometry"] == "max"
+        and video["width"] == 640
+        and video["height"] == 480
+    ), json.dumps(payload)
+
+
+def test_build_geometry_invalid(call, call_error, clips) -> None:
+    data = call("get_timeline_project", {"name": "___tl_geom"})
+    clip_ids = [clip["id"] for clip in data["clips"]]
+    text = call_error(
+        "build_timeline",
+        {
+            "name": "___tl_geom",
+            "clip_ids": clip_ids,
+            "output_name": "___tl_geom_bad.mp4",
+            "geometry": "stretch",
+        },
+    )
+    assert "geometry must be" in text, _first(text)
+
+
+# ---------------------------------------------------------------------------
+# parallel tracks: add / move / kind validation
+# ---------------------------------------------------------------------------
+
+
+def test_add_timeline_track_invalid_kind(call_error, clips) -> None:
+    text = call_error(
+        "add_timeline_track", {"name": "___tl_proj", "kind": "subtitle"}
+    )
+    assert "track kind must be" in text, _first(text)
+
+
+def test_move_clip_between_tracks(call, call_error, clips) -> None:
+    # Fresh project: A on track_1 from frame 0, B on track_1 from frame 50.
+    # Move B to a new video track at frame 0 (overlapping A is fine across
+    # tracks), then moving A onto that track at frame 0 must be rejected
+    # as an overlap and leave the document untouched.
+    call("create_timeline_project", {"name": "___tl_move"})
+    clip_a = call(
+        "add_timeline_clip", {"name": "___tl_move", "path": FIXTURE_A_POSIX}
+    )
+    clip_b = call(
+        "add_timeline_clip",
+        {
+            "name": "___tl_move",
+            "path": FIXTURE_B_POSIX,
+            "start_frame": 50,
+        },
+    )
+    track = call(
+        "add_timeline_track", {"name": "___tl_move", "kind": "video"}
+    )
+    track_id = track["track"]["id"]
+    assert track_id == "track_3", json.dumps(track)
+    moved = call(
+        "update_timeline_clip",
+        {
+            "name": "___tl_move",
+            "clip_id": clip_b["clip"]["id"],
+            "track": track_id,
+            "start_frame": 0,
+        },
+    )
+    assert (
+        moved["clip"]["track"] == track_id
+        and moved["clip"]["start_frame"] == 0
+    ), json.dumps(moved)
+    text = call_error(
+        "update_timeline_clip",
+        {
+            "name": "___tl_move",
+            "clip_id": clip_a["clip"]["id"],
+            "track": track_id,
+            "start_frame": 0,
+        },
+    )
+    assert "overlap" in text, _first(text)
+    data = call("get_timeline_project", {"name": "___tl_move"})
+    by_id = {clip["id"]: clip for clip in data["clips"]}
+    assert by_id[clip_a["clip"]["id"]]["track"] == "track_1", json.dumps(data)

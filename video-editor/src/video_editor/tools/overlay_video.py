@@ -191,8 +191,8 @@ def register(server: MCPServer) -> None:
             "entry time), 'overlay' keeps only the overlay's track (it must "
             "have an audio stream), 'none' drops audio. Both inputs must "
             "have a video stream and live under input/footage/ or "
-            "input/resources/<category>/ (earlier renders under output/ work "
-            "too). Output is a bare filename inside output/ (default: <back"
+            "input/resources/<category>/, or output/ (earlier renders chain "
+            "in). Output is a bare filename inside output/ (default: <back"
             "ground stem>_overlay.mp4) and is never overwritten."
         ),
     )
