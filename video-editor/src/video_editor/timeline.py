@@ -9,7 +9,8 @@ A timeline project is a placement plan under ``projects/<name>.json``
 * **clips** — references to existing media files (footage, resources, or
   earlier renders under ``output/``, resolved via
   ``project.resolve_chain_input``, D-020) placed on a track at an integer
-  frame offset, optionally trimmed (``source_in_frame``/``source_out_frame``)
+  frame offset on the project's grid, optionally trimmed in the source's own
+  frames (``source_in_frame``/``source_out_frame``; see :mod:`.timing`, D-027)
   and carrying a playback ``volume``. Each clip keeps a probe snapshot taken
   when it was added; builds re-probe the files to detect changes; and
 * **builds** — a history of renders produced from the project, each
@@ -18,7 +19,7 @@ A timeline project is a placement plan under ``projects/<name>.json``
 Format version 2 adds tracks and placement on top of the v1 flat clip list.
 ``load_project`` migrates v1 documents automatically and writes them back:
 clips are placed sequentially on the default video track using their probed
-durations converted to frames. Corrupt documents are never silently
+durations converted to project frames. Corrupt documents are never silently
 replaced.
 
 This module is pure data + validation: it never imports from ``tools/**``
@@ -31,7 +32,6 @@ process-wide lock, following the durability rules of D-018.
 from __future__ import annotations
 
 import json
-import math
 import os
 import tempfile
 import threading
@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import project
+from . import project, timing
 from .media import ffmpeg as runner
 from .media import probe as probe_mod
 
@@ -229,29 +229,67 @@ def _allocate_id(data: dict[str, Any], prefix: str, items_key: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def clip_length_frames(clip: dict[str, Any]) -> int | None:
-    """Timeline length of *clip* in frames, or None when unknown.
+def _has_video(clip: dict[str, Any]) -> bool:
+    return clip.get("width") is not None or clip.get("video_codec") is not None
 
-    Length is measured in the clip's own source frames: with an explicit
-    ``source_out_frame`` it is ``source_out - source_in``; otherwise the
-    probed duration converted with the clip's own fps
-    (``floor(duration_seconds * fps) - source_in``).
+
+def _has_audio(clip: dict[str, Any]) -> bool:
+    return clip.get("audio_codec") is not None
+
+
+def _media_snapshot(summary: dict[str, Any]) -> dict[str, Any]:
+    """The probe fields a clip stores, taken from a probe *summary*."""
+    video = summary["video"][0] if summary["video"] else {}
+    audio = summary["audio"][0] if summary["audio"] else {}
+    return {
+        "width": video.get("width"),
+        "height": video.get("height"),
+        "fps": video.get("fps"),
+        "fps_rational": video.get("fps_rational"),
+        "video_codec": video.get("codec"),
+        "pix_fmt": video.get("pix_fmt"),
+        "audio_codec": audio.get("codec"),
+        "audio_channels": audio.get("channels"),
+        "audio_sample_rate_hz": audio.get("sample_rate_hz"),
+        "duration_seconds": summary["format"].get("duration_seconds"),
+    }
+
+
+def clip_source_range(
+    clip: dict[str, Any], summary: dict[str, Any] | None = None
+) -> timing.SourceRange:
+    """Validate *clip*'s source trim and return the selection in seconds.
+
+    Checks against the stored snapshot, or against a fresh probe *summary*
+    when given (builds: the file on disk is the truth, D-021). Raises
+    TimelineError naming the clip.
     """
-    source_in = clip.get("source_in_frame")
-    if not isinstance(source_in, int) or isinstance(source_in, bool) or source_in < 0:
-        source_in = 0
-    source_out = clip.get("source_out_frame")
-    if source_out is not None:
-        if isinstance(source_out, int) and not isinstance(source_out, bool):
-            return max(0, source_out - source_in)
+    media = clip if summary is None else _media_snapshot(summary)
+    try:
+        return timing.resolve_source_range(
+            audio_only=_has_audio(media) and not _has_video(media),
+            fps=media.get("fps"),
+            fps_rational=media.get("fps_rational"),
+            duration_seconds=media.get("duration_seconds"),
+            source_in=clip.get("source_in_frame"),
+            source_out=clip.get("source_out_frame"),
+        )
+    except timing.TimingError as exc:
+        raise TimelineError(f"clip {clip.get('id')!r}: {exc}") from exc
+
+
+def clip_length_timeline_frames(clip: dict[str, Any], project_fps: Any) -> int | None:
+    """Length of *clip* in project (timeline) frames, or None when unknown.
+
+    Raises TimelineError when the source trim or its metadata is invalid.
+    """
+    length = clip_source_range(clip).length
+    if length is None:
         return None
-    duration = clip.get("duration_seconds")
-    fps = clip.get("fps")
-    if not isinstance(duration, (int, float)) or isinstance(duration, bool):
-        return None
-    if not isinstance(fps, (int, float)) or isinstance(fps, bool) or fps <= 0:
-        return None
-    return max(0, math.floor(duration * fps) - source_in)
+    try:
+        return timing.timeline_frames(length, project_fps)
+    except timing.TimingError as exc:
+        raise TimelineError(str(exc)) from exc
 
 
 def find_track(data: dict[str, Any], track_id: str) -> dict[str, Any] | None:
@@ -278,22 +316,26 @@ def _clips_on_track(data: dict[str, Any], track_id: str) -> list[dict[str, Any]]
 
 
 def _track_end_frame(data: dict[str, Any], track_id: str) -> int | None:
-    """First free frame on *track_id*, or None when a clip has unknown length.
+    """First free timeline frame on *track_id*, or None when a clip has
+    unknown length.
 
     A None result means the default start cannot be computed; callers must
-    then require an explicit ``start_frame`` instead of guessing.
+    then require an explicit ``start_frame`` instead of guessing. A clip with
+    invalid timing raises TimelineError.
     """
     end = 0
     clips = _clips_on_track(data, track_id)
     if not clips:
         return 0
     for clip in clips:
-        length = clip_length_frames(clip)
+        length = clip_length_timeline_frames(clip, data.get("fps"))
         if length is None:
             return None
         start = clip.get("start_frame")
         if not isinstance(start, int) or isinstance(start, bool) or start < 0:
-            return None
+            raise TimelineError(
+                f"clip {clip.get('id')!r} has invalid start_frame {start!r}"
+            )
         end = max(end, start + length)
     return end
 
@@ -312,10 +354,11 @@ def _validate_clip_placement(
     """Validate one clip's placement against the document (atomic updates).
 
     Raises TimelineError when the clip references an unknown track, when its
-    streams do not match the track kind, when ``source_out_frame`` is not
-    greater than ``source_in_frame``, or when it would overlap another clip
-    with a known length on the same track. Clips with unknown durations are
-    skipped in the overlap check (the deep validator warns about them).
+    streams do not match the track kind, when its source trim is invalid
+    (:func:`clip_source_range`), or when it would overlap another clip with a
+    known length on the same track. Other clips whose length is unknown or
+    invalid are skipped in the overlap check, so one bad legacy clip cannot
+    block repairing another (the deep validator reports them).
     """
     clip_id = clip.get("id")
     track_id = clip.get("track")
@@ -325,37 +368,29 @@ def _validate_clip_placement(
             f"clip {clip_id!r} references unknown track {track_id!r} "
             f"(see get_timeline_project)"
         )
-    has_video = clip.get("width") is not None or clip.get("video_codec") is not None
-    has_audio = clip.get("audio_codec") is not None
-    if track["kind"] == "video" and not has_video:
+    if track["kind"] == "video" and not _has_video(clip):
         raise TimelineError(
             f"clip {clip_id!r} cannot sit on video track {track_id!r}: "
             f"it has no video stream"
         )
-    if track["kind"] == "audio" and not has_audio:
+    if track["kind"] == "audio" and not _has_audio(clip):
         raise TimelineError(
             f"clip {clip_id!r} cannot sit on audio track {track_id!r}: "
             f"it has no audio stream"
         )
-    source_in = clip.get("source_in_frame")
-    if not isinstance(source_in, int) or isinstance(source_in, bool) or source_in < 0:
-        source_in = 0
-    source_out = clip.get("source_out_frame")
-    if source_out is not None and source_out <= source_in:
-        raise TimelineError(
-            f"clip {clip_id!r}: source_out_frame {source_out} must be greater "
-            f"than source_in_frame {source_in}"
-        )
-    length = clip_length_frames(clip)
-    if length is None:
-        return  # unknown duration: overlap checks are skipped
+    length = clip_length_timeline_frames(clip, data.get("fps"))
     start = clip.get("start_frame")
     if not isinstance(start, int) or isinstance(start, bool) or start < 0:
         raise TimelineError(f"clip {clip_id!r} has invalid start_frame {start!r}")
+    if length is None:
+        return  # unknown duration: overlap checks are skipped
     for other in _clips_on_track(data, track_id):
         if exclude_id is not None and other.get("id") == exclude_id:
             continue
-        other_length = clip_length_frames(other)
+        try:
+            other_length = clip_length_timeline_frames(other, data.get("fps"))
+        except TimelineError:
+            continue
         if other_length is None:
             continue
         other_start = other.get("start_frame")
@@ -394,10 +429,12 @@ def validate_document(
     if not isinstance(name, str) or not name:
         errors.append("project document has no valid name")
     fps = data.get("fps")
-    if not isinstance(fps, (int, float)) or isinstance(fps, bool) or fps <= 0:
-        errors.append(
-            f"project fps is invalid: {fps!r} (expected a positive number)"
-        )
+    try:
+        timing.positive_fraction(fps, "project fps")
+        fps_ok = True
+    except timing.TimingError as exc:
+        errors.append(str(exc))
+        fps_ok = False
 
     tracks = data.get("tracks")
     if not isinstance(tracks, list):
@@ -463,32 +500,6 @@ def validate_document(
                 f"clip {clip_id!r} has invalid start_frame {start!r} "
                 f"(expected an integer >= 0)"
             )
-        source_in = clip.get("source_in_frame")
-        if source_in is not None and (
-            not isinstance(source_in, int)
-            or isinstance(source_in, bool)
-            or source_in < 0
-        ):
-            errors.append(
-                f"clip {clip_id!r} has invalid source_in_frame {source_in!r} "
-                f"(expected an integer >= 0 or null)"
-            )
-            source_in = None
-        source_out = clip.get("source_out_frame")
-        source_out_ok = True
-        if source_out is not None:
-            if not isinstance(source_out, int) or isinstance(source_out, bool):
-                errors.append(
-                    f"clip {clip_id!r} has invalid source_out_frame "
-                    f"{source_out!r} (expected an integer or null)"
-                )
-                source_out_ok = False
-            elif source_out <= (source_in or 0):
-                errors.append(
-                    f"clip {clip_id!r}: source_out_frame {source_out} must be "
-                    f"greater than source_in_frame {source_in or 0}"
-                )
-                source_out_ok = False
         volume = clip.get("volume")
         if (
             not isinstance(volume, (int, float))
@@ -500,27 +511,34 @@ def validate_document(
                 f"(expected a number >= 0)"
             )
         kind = kind_by_track.get(track_id)
-        has_video = (
-            clip.get("width") is not None or clip.get("video_codec") is not None
-        )
-        has_audio = clip.get("audio_codec") is not None
-        if kind == "video" and not has_video:
+        if kind == "video" and not _has_video(clip):
             errors.append(
                 f"clip {clip_id!r} is on video track {track_id!r} but has no "
                 f"video stream"
             )
-        if kind == "audio" and not has_audio:
+        if kind == "audio" and not _has_audio(clip):
             errors.append(
                 f"clip {clip_id!r} is on audio track {track_id!r} but has no "
                 f"audio stream"
             )
-        length = clip_length_frames(clip)
-        if length is None:
+        try:
+            source = clip_source_range(clip)
+        except TimelineError as exc:
+            errors.append(str(exc))
+            continue
+        rational = clip.get("fps_rational")
+        if rational is not None and timing.parse_rate(rational) is None:
+            warnings.append(
+                f"clip {clip_id!r}: fps_rational {rational!r} is invalid; using "
+                f"the rounded fps {clip.get('fps')!r} instead"
+            )
+        if source.length is None:
             warnings.append(
                 f"clip {clip_id!r}: duration unknown; overlap checks involving "
                 f"it are skipped"
             )
-        elif start_ok and source_out_ok:
+        elif start_ok and fps_ok:
+            length = timing.timeline_frames(source.length, fps)
             placed.setdefault(track_id, []).append(
                 {"id": clip_id, "start": start, "length": length}
             )
@@ -594,9 +612,10 @@ def _migrate_v1(data: dict[str, Any], *, expected_name: str) -> dict[str, Any]:
     """Convert a v1 document (flat clip list) into the v2 track format.
 
     Placement follows D-022: every clip lands on the default video track,
-    back to back, using its probed duration converted to frames. Clips whose
+    back to back, using its length in project frames (D-027). Clips whose
     duration is unknown cannot be converted and are placed at the running
-    cursor without advancing it (the deep validator warns about them).
+    cursor without advancing it (the deep validator warns about them). Clips
+    with invalid timing raise TimelineError, leaving the v1 file untouched.
     """
     name = data.get("name")
     if not isinstance(name, str) or not name:
@@ -629,7 +648,7 @@ def _migrate_v1(data: dict[str, Any], *, expected_name: str) -> dict[str, Any]:
         clip.setdefault("source_in_frame", 0)
         clip.setdefault("source_out_frame", None)
         clip.setdefault("volume", 1.0)
-        length = clip_length_frames(clip)
+        length = clip_length_timeline_frames(clip, _DEFAULT_FPS)
         if length is not None:
             cursor += length
         migrated_clips.append(clip)
@@ -755,9 +774,11 @@ def add_clip(
 
     Placement (M5.2, D-022): *track* selects the target track — an explicit
     id must exist, otherwise the first video track is used (audio-only media
-    must name an audio track). *start_frame* defaults to the first free frame
-    on the target track; *source_in_frame*/*source_out_frame* trim the source
-    (out defaults to the end); *volume* is the clip's playback volume.
+    must name an audio track). *start_frame* is in project frames and defaults
+    to the first free frame on the target track; *source_in_frame*
+    (inclusive) and *source_out_frame* (exclusive, defaults to the end) trim
+    the source in its own video frames, so audio-only media takes neither
+    (D-027); *volume* is the clip's playback volume.
 
     The path resolves through ``project.resolve_chain_input`` (D-020), so
     footage, resources, and earlier renders under ``output/`` are all valid
@@ -807,19 +828,6 @@ def add_clip(
             raise TimelineError(str(exc)) from exc
         except runner.FFmpegError as exc:
             raise TimelineError(runner.error_message(exc)) from exc
-        # M5.4: reject a source_out_frame beyond the clip's duration at add
-        # time — the probe snapshot is fresh, so the bound is reliable.
-        if source_out_frame is not None and summary["video"]:
-            dur = summary["format"].get("duration_seconds")
-            fps = summary["video"][0].get("fps")
-            if dur is not None and dur > 0 and fps and fps > 0:
-                max_f = int(round(dur * fps))
-                if source_out_frame > max_f:
-                    raise TimelineError(
-                        f"source_out_frame {source_out_frame} is beyond the "
-                        f"clip's duration ({max_f} frames at {fps:g} fps; the "
-                        f"last usable frame is {max_f})"
-                    )
         video = summary["video"]
         audio = summary["audio"]
         rel = project.rel_of(resolved)
@@ -840,8 +848,6 @@ def add_clip(
                 f"{rel} has no audio stream; audio track {track_id!r} requires "
                 f"at least one audio stream"
             )
-        first = video[0] if video else None
-        first_audio = audio[0] if audio else None
         clip = {
             "id": _allocate_id(data, "clip", "clips"),
             "track": track_id,
@@ -851,17 +857,7 @@ def add_clip(
             "volume": volume if volume is not None else 1.0,
             "label": label,
             "path": rel,
-            "width": first["width"] if first else None,
-            "height": first["height"] if first else None,
-            "fps": first["fps"] if first else None,
-            "video_codec": first["codec"] if first else None,
-            "pix_fmt": first["pix_fmt"] if first else None,
-            "audio_codec": first_audio["codec"] if first_audio else None,
-            "audio_channels": first_audio["channels"] if first_audio else None,
-            "audio_sample_rate_hz": first_audio["sample_rate_hz"]
-            if first_audio
-            else None,
-            "duration_seconds": summary["format"].get("duration_seconds"),
+            **_media_snapshot(summary),
             "added_at": _now(),
         }
         if clip["start_frame"] is None:
@@ -937,21 +933,6 @@ def update_clip(
                     f"unknown track {track!r} (see get_timeline_project)"
                 )
         candidate = {**clip, **changes}
-        # M5.4: reject a source_out_frame beyond the clip's duration. The
-        # stored snapshot already bounds it; a file change since add makes
-        # the disk truth matter (re-probed at build time, D-021).
-        out = candidate.get("source_out_frame")
-        if out is not None:
-            dur = clip.get("duration_seconds")
-            fps = clip.get("fps")
-            if dur is not None and dur > 0 and fps and fps > 0:
-                max_f = int(round(dur * fps))
-                if out > max_f:
-                    raise TimelineError(
-                        f"source_out_frame {out} is beyond the clip's "
-                        f"duration ({max_f} frames at {fps:g} fps; the last "
-                        f"usable frame is {max_f})"
-                    )
         _validate_clip_placement(data, candidate, exclude_id=clip_id)
         clip.update(changes)
         save_project(data)

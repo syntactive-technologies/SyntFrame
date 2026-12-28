@@ -523,7 +523,7 @@ def test_add_rejects_out_beyond_duration(call, call_error, clips) -> None:
         {
             "name": "___tl_fix2",
             "path": FIXTURE_A_POSIX,
-            # Fixture A is 2 s @ 25 fps, so the last usable frame is 50.
+            # Fixture A is 2 s @ 25 fps, so the exclusive end is at most 50.
             "source_out_frame": 60,
         },
     )

@@ -296,9 +296,11 @@ def _concat_reencode(
         trim = trims[index]
         if trim is not None:
             start_s, end_s = trim
-            trim_spec = f"start={start_s:g}"
+            # Microseconds: FFmpeg's own option resolution. ":g" keeps only
+            # six significant digits, which is off by whole frames in long files.
+            trim_spec = f"start={start_s:.6f}"
             if end_s is not None:
-                trim_spec += f":end={end_s:g}"
+                trim_spec += f":end={end_s:.6f}"
             v_trim = f"trim={trim_spec},setpts=PTS-STARTPTS,"
             a_trim = f"atrim={trim_spec},asetpts=PTS-STARTPTS,"
         else:

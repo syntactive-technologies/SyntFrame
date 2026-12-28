@@ -257,6 +257,25 @@ versioning follows semantic versioning once the first release is cut.
      Suite written; verification run pending (the user runs it locally).
      Server tool count unchanged at 49.
 
+- **Phase 1A — timeline time semantics (D-027):** new `timing.py` separates
+  source frames from timeline frames. Probe summaries and new clip snapshots
+  carry the exact source rate as `fps_rational`. Audio-only clips with a known
+  duration can be appended automatically. New tests:
+  `tests/test_timeline_timing.py`.
+
+### Fixed
+
+- Timeline placement, overlap checks, and v1 migration used source frame
+  counts as project frames, which misplaced clips whose fps differs from the
+  project's. Placements already stored in v2 projects are not changed.
+- `source_in_frame` at or past the source end is now rejected by add, update,
+  validation, and build instead of producing an empty clip. Zero, negative,
+  or non-finite rates and durations are reported instead of ignored.
+- Trim times passed to FFmpeg keep microsecond precision; they were cut to six
+  significant digits, which selected wrong frames in long sources.
+- Two M5.4 tests in `tests/test_timeline.py` never requested the fixtures they
+  used, so they and four dependent tests failed.
+
 ### Verified
 
 - **M0 — MCP server runnability:** minimal `MCPServer` (mcp SDK 2.3.0, v2
