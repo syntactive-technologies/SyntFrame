@@ -2,10 +2,12 @@
 
 ``add_captions`` renders one ``drawtext`` filter per caption, timed with
 ``enable='between(t,start,end)'``. Each caption carries its own font, size,
-color, outline, optional background box, and vertical alignment, so a single
-render can mix styles freely. Caption text is passed to drawtext through
-temporary ``textfile`` files, which keeps arbitrary characters (quotes,
-colons, commas, unicode, newlines) out of the filtergraph escaping rules.
+color, outline, optional background box, horizontal/vertical alignment with
+offsets and safe margins, optional shadow, and bold/italic style flags, so a
+single render can mix styles freely. Caption text is passed to drawtext
+through temporary ``textfile`` files, which keeps arbitrary characters
+(quotes, colons, commas, unicode, newlines) out of the filtergraph escaping
+rules.
 
 The optional ``effects`` key is reserved for a future per-caption effect
 release; passing it today is a clear ToolError so the namespace stays honest.
@@ -50,10 +52,33 @@ _CAPTION_KEYS = {
     "outline_width",
     "outline_color",
     "box_color",
+    "box_padding",
+    "box_opacity",
     "align",
+    "halign",
+    "offset_x",
+    "offset_y",
+    "margin_x",
+    "margin_y",
+    "bold",
+    "italic",
+    "shadow",
+    "shadow_color",
+    "shadow_x",
+    "shadow_y",
+    "shadow_blur",
 }
 
 _FONT_SUFFIXES = (".ttf", ".otf", ".ttc")
+
+# Sibling-file suffixes probed (in order) when a bold/italic variant of a
+# resolved font file is requested. Windows fonts spell these inconsistently
+# (arialbd / georgiaz / calibribi / segoeuiz ...), so the probe order matters
+# less than covering the common spellings; a missing variant falls back to
+# the base font instead of failing the render.
+_BOLD_SUFFIXES = ("bd", "b", "bold")
+_ITALIC_SUFFIXES = ("i", "ital", "italic")
+_BOLD_ITALIC_SUFFIXES = ("bi", "z", "bolditalic", "italbold")
 
 # Friendly name -> file under the Windows Fonts directory. Keys are matched
 # after lowercasing and collapsing whitespace; anything not listed is looked
@@ -89,6 +114,7 @@ _COLOR_RE = re.compile(
 )
 
 _ALIGNMENTS = ("top", "center", "bottom")
+_HALIGNMENTS = ("left", "center", "right")
 
 _MAX_TEXT_CHARS = 500
 
@@ -180,6 +206,46 @@ def _resolve_font(raw: Any, label: str) -> Path:
     )
 
 
+def _split_font_style(name: str) -> tuple[str, bool, bool]:
+    """Split style words out of a font *name*, e.g. ``'georgia bold'``.
+
+    Returns ``(base_name, bold, italic)``. Only the exact words ``bold`` and
+    ``italic`` count, so names like ``arial black`` are left untouched.
+    """
+    tokens = name.split()
+    lowered = [token.lower() for token in tokens]
+    bold = "bold" in lowered
+    italic = "italic" in lowered
+    if not (bold or italic):
+        return name.strip(), False, False
+    kept = [token for token, low in zip(tokens, lowered) if low not in ("bold", "italic")]
+    return (" ".join(kept) if kept else name.strip()), bold, italic
+
+
+def _resolve_font_variant(base: Path, bold: bool, italic: bool) -> Path:
+    """Return a bold/italic sibling of *base* when one exists, else *base*.
+
+    ``drawtext`` has no bold/italic flags, so styles are resolved by probing
+    sibling font files next to the base font (``arial.ttf`` -> ``arialbd.ttf``
+    -> ``arialbi.ttf``). When no variant file exists (e.g. ``impact``), the
+    base font is used as-is rather than failing the render.
+    """
+    if not (bold or italic):
+        return base
+    if bold and italic:
+        suffixes = _BOLD_ITALIC_SUFFIXES
+    elif bold:
+        suffixes = _BOLD_SUFFIXES
+    else:
+        suffixes = _ITALIC_SUFFIXES
+    for suffix in suffixes:
+        for ext in _FONT_SUFFIXES:
+            candidate = base.with_name(base.stem + suffix + ext)
+            if candidate.is_file():
+                return candidate
+    return base
+
+
 def _check_color(raw: Any, label: str) -> str:
     if not isinstance(raw, str) or not _COLOR_RE.match(raw.strip()):
         raise ToolError(
@@ -189,7 +255,43 @@ def _check_color(raw: Any, label: str) -> str:
     return raw.strip()
 
 
-def _check_positive_int(raw: Any, label: str, lo: int, hi: int) -> int:
+def _apply_alpha(color: str, opacity: float, *, strict: bool = False, label: str = "color") -> str:
+    """Return *color* as a hex color carrying *opacity* (0-1) as its alpha.
+
+    Hex (``#``) and ``0x`` colors gain or replace an ``AA`` channel. Named
+    colors cannot carry alpha: with ``strict=True`` that is a ToolError
+    (used for ``box_opacity``), otherwise the name is returned unchanged
+    (used for the shadow halo, where the offset alone softens the shadow).
+    Opacity 1.0 leaves the color exactly as given.
+    """
+    if opacity >= 1.0:
+        return color
+    alpha = int(round(opacity * 255))
+    if color.startswith("#"):
+        digits = color[1:]
+        if len(digits) in (3, 4):
+            digits = "".join(ch * 2 for ch in digits)
+        if len(digits) == 6:
+            return f"#{digits}{alpha:02X}"
+        if len(digits) == 8:
+            return f"#{digits[:6]}{alpha:02X}"
+        return color
+    if color.startswith("0x"):
+        digits = color[2:]
+        if len(digits) == 6:
+            return f"#{digits}{alpha:02X}"
+        if len(digits) == 8:
+            return f"#{digits[:6]}{alpha:02X}"
+        return color
+    if strict:
+        raise ToolError(
+            f"{label} must be a hex (#RRGGBB) or 0x color to set an alpha "
+            f"channel; got named color {color!r}"
+        )
+    return color
+
+
+def _check_int(raw: Any, label: str, lo: int, hi: int) -> int:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise ToolError(f"{label} must be a number, got {raw!r}")
     if not float(raw).is_integer():
@@ -197,6 +299,25 @@ def _check_positive_int(raw: Any, label: str, lo: int, hi: int) -> int:
     value = int(raw)
     if not lo <= value <= hi:
         raise ToolError(f"{label} must be between {lo} and {hi}, got {value}")
+    return value
+
+
+def _check_positive_int(raw: Any, label: str, lo: int, hi: int) -> int:
+    return _check_int(raw, label, lo, hi)
+
+
+def _check_bool(raw: Any, label: str) -> bool:
+    if not isinstance(raw, bool):
+        raise ToolError(f"{label} must be a boolean (true/false), got {raw!r}")
+    return raw
+
+
+def _check_opacity(raw: Any, label: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ToolError(f"{label} must be a number between 0 and 1, got {raw!r}")
+    value = float(raw)
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ToolError(f"{label} must be between 0 and 1, got {value}")
     return value
 
 
@@ -258,7 +379,31 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
             raise ToolError(f"{label}.end ({end}) must be greater than start ({start})")
         end = min(end, duration)
 
-        font = _resolve_font(item.get("font", "arial"), f"{label}.font")
+        bold = _check_bool(item.get("bold", False), f"{label}.bold")
+        italic = _check_bool(item.get("italic", False), f"{label}.italic")
+        raw_font = item.get("font", "arial")
+        if isinstance(raw_font, str) and (
+            Path(raw_font.strip()).is_absolute()
+            or Path(raw_font.strip()).suffix.lower() in _FONT_SUFFIXES
+        ):
+            # Explicit file: style words in the path are meaningless, so
+            # bold/italic come only from the flags (sibling probing).
+            font = _resolve_font_variant(
+                _resolve_font(raw_font, f"{label}.font"), bold, italic
+            )
+        else:
+            # Friendly name: style words already in the name (e.g.
+            # "georgia bold") count, combined with the explicit flags.
+            base_name, name_bold, name_italic = (
+                _split_font_style(raw_font)
+                if isinstance(raw_font, str)
+                else (raw_font, False, False)
+            )
+            font = _resolve_font_variant(
+                _resolve_font(base_name, f"{label}.font"),
+                bold or name_bold,
+                italic or name_italic,
+            )
         size = _check_positive_int(item.get("size", 64), f"{label}.size", 1, 1000)
         color = _check_color(item.get("color", "white"), f"{label}.color")
         outline_width = _check_positive_int(
@@ -270,12 +415,49 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
         box_color = None
         if item.get("box_color") is not None:
             box_color = _check_color(item.get("box_color"), f"{label}.box_color")
+        box_opacity = None
+        if item.get("box_opacity") is not None:
+            box_opacity = _check_opacity(
+                item.get("box_opacity"), f"{label}.box_opacity"
+            )
+        box_padding = _check_int(
+            item.get("box_padding", 12), f"{label}.box_padding", 0, 100
+        )
+        if box_opacity is not None:
+            # An opacity without a color is a semi-transparent scrim
+            # (black by default); with a hex/0x color it rewrites that
+            # color's alpha channel.
+            if box_color is None:
+                box_color = _apply_alpha("#000000", box_opacity)
+            else:
+                box_color = _apply_alpha(
+                    box_color, box_opacity, strict=True, label=f"{label}.box_color"
+                )
         align = item.get("align", "bottom")
         if align not in _ALIGNMENTS:
             raise ToolError(
                 f"{label}.align must be one of {', '.join(_ALIGNMENTS)}, "
                 f"got {align!r}"
             )
+        halign = item.get("halign", "center")
+        if halign not in _HALIGNMENTS:
+            raise ToolError(
+                f"{label}.halign must be one of {', '.join(_HALIGNMENTS)}, "
+                f"got {halign!r}"
+            )
+        offset_x = _check_int(item.get("offset_x", 0), f"{label}.offset_x", -1000, 1000)
+        offset_y = _check_int(item.get("offset_y", 0), f"{label}.offset_y", -1000, 1000)
+        margin_x = _check_int(item.get("margin_x", 0), f"{label}.margin_x", 0, 1000)
+        margin_y = _check_int(item.get("margin_y", 0), f"{label}.margin_y", 0, 1000)
+        shadow = _check_bool(item.get("shadow", False), f"{label}.shadow")
+        shadow_color = _check_color(
+            item.get("shadow_color", "black"), f"{label}.shadow_color"
+        )
+        shadow_x = _check_int(item.get("shadow_x", 2), f"{label}.shadow_x", -50, 50)
+        shadow_y = _check_int(item.get("shadow_y", 2), f"{label}.shadow_y", -50, 50)
+        shadow_blur = _check_int(
+            item.get("shadow_blur", 0), f"{label}.shadow_blur", 0, 20
+        )
 
         parsed.append(
             {
@@ -288,7 +470,20 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 "outline_width": outline_width,
                 "outline_color": outline_color,
                 "box_color": box_color,
+                "box_padding": box_padding,
                 "align": align,
+                "halign": halign,
+                "offset_x": offset_x,
+                "offset_y": offset_y,
+                "margin_x": margin_x,
+                "margin_y": margin_y,
+                "bold": bold,
+                "italic": italic,
+                "shadow": shadow,
+                "shadow_color": shadow_color,
+                "shadow_x": shadow_x,
+                "shadow_y": shadow_y,
+                "shadow_blur": shadow_blur,
             }
         )
     return parsed
@@ -306,15 +501,68 @@ def _quote(value: str) -> str:
     return "'" + escaped + "'"
 
 
-def _y_expression(align: str) -> str:
+def _shifted(base: str, delta: int) -> str:
+    """Apply a pixel *delta* to an FFmpeg expression base, omitting zero."""
+    if delta == 0:
+        return base
+    return f"{base}+{delta}" if delta > 0 else f"{base}{delta}"
+
+
+def _x_expression(halign: str, margin_x: int = 0, offset_x: int = 0) -> str:
+    # Edge-anchored alignments keep a 6% safe inset plus the configured
+    # margin; offsets then shift the result along the axis. Centered text
+    # ignores the margin (it is already centred) and only takes the offset.
+    if halign == "left":
+        return _shifted("w*0.06", margin_x + offset_x)
+    if halign == "right":
+        return _shifted("w-text_w-w*0.06", offset_x - margin_x)
+    return _shifted("(w-text_w)/2", offset_x)
+
+
+def _y_expression(align: str, margin_y: int = 0, offset_y: int = 0) -> str:
+    # Top/bottom keep the historical 6% inset plus the configured margin
+    # (inward); centered text ignores the margin and only takes the offset.
     if align == "top":
-        return "h*0.06"
+        return _shifted("h*0.06", margin_y + offset_y)
     if align == "center":
-        return "(h-text_h)/2"
-    return "h-text_h-h*0.06"
+        return _shifted("(h-text_h)/2", offset_y)
+    return _shifted("h-text_h-h*0.06", offset_y - margin_y)
 
 
-def _drawtext_filter(caption: dict[str, Any]) -> str:
+def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
+    """Build one drawtext filter for *caption*.
+
+    With ``halo=True`` the filter draws only the softened shadow layer used
+    to approximate ``shadow_blur`` (drawtext shadows are hard-edged, so the
+    halo is a wider, fainter copy of the shadow drawn underneath the main
+    pass). The main pass carries the shadow itself, the outline, and the
+    optional background box; shadow and box are independent and combine.
+    """
+    if halo:
+        # Expand the shadow offset away from the anchor in the shadow's
+        # direction and fade the color, so the halo reads as a soft edge.
+        shadow_x = caption.get("shadow_x", 2)
+        shadow_y = caption.get("shadow_y", 2)
+        blur = caption.get("shadow_blur", 0)
+        halo_x = shadow_x + (blur if shadow_x >= 0 else -blur)
+        halo_y = shadow_y + (blur if shadow_y >= 0 else -blur)
+        parts = [
+            f"fontfile={_quote(caption['font'].as_posix())}",
+            f"textfile={_quote(caption['text_path'].as_posix())}",
+            "expansion=none",
+            f"fontsize={caption['size']}",
+            f"fontcolor={_quote(_apply_alpha(caption.get('shadow_color', 'black'), 0.25))}",
+            "borderw=0",
+            f"bordercolor={_quote(caption.get('shadow_color', 'black'))}",
+            f"x={_x_expression(caption.get('halign', 'center'), caption.get('margin_x', 0), caption.get('offset_x', 0))}",
+            f"y={_y_expression(caption.get('align', 'bottom'), caption.get('margin_y', 0), caption.get('offset_y', 0))}",
+            f"enable='between(t,{caption['start']},{caption['end']})'",
+            f"shadowcolor={_quote(caption.get('shadow_color', 'black'))}",
+            f"shadowx={halo_x}",
+            f"shadowy={halo_y}",
+        ]
+        return "drawtext=" + ":".join(parts)
+
     parts = [
         f"fontfile={_quote(caption['font'].as_posix())}",
         f"textfile={_quote(caption['text_path'].as_posix())}",
@@ -323,17 +571,32 @@ def _drawtext_filter(caption: dict[str, Any]) -> str:
         f"fontcolor={_quote(caption['color'])}",
         f"borderw={caption['outline_width']}",
         f"bordercolor={_quote(caption['outline_color'])}",
-        "x=(w-text_w)/2",
-        f"y={_y_expression(caption['align'])}",
+        f"x={_x_expression(caption.get('halign', 'center'), caption.get('margin_x', 0), caption.get('offset_x', 0))}",
+        f"y={_y_expression(caption.get('align', 'bottom'), caption.get('margin_y', 0), caption.get('offset_y', 0))}",
         f"enable='between(t,{caption['start']},{caption['end']})'",
     ]
+    if caption.get("shadow", False):
+        parts += [
+            f"shadowcolor={_quote(caption.get('shadow_color', 'black'))}",
+            f"shadowx={caption.get('shadow_x', 2)}",
+            f"shadowy={caption.get('shadow_y', 2)}",
+        ]
     if caption["box_color"] is not None:
         parts += [
             "box=1",
             f"boxcolor={_quote(caption['box_color'])}",
-            "boxborderw=12",
+            f"boxborderw={caption.get('box_padding', 12)}",
         ]
     return "drawtext=" + ":".join(parts)
+
+
+def _drawtext_filters(caption: dict[str, Any]) -> list[str]:
+    """Return the drawtext filters for *caption* (halo first, then main)."""
+    filters: list[str] = []
+    if caption.get("shadow", False) and caption.get("shadow_blur", 0) > 0:
+        filters.append(_drawtext_filter(caption, halo=True))
+    filters.append(_drawtext_filter(caption))
+    return filters
 
 
 def register(server: MCPServer) -> None:
@@ -353,8 +616,19 @@ def register(server: MCPServer) -> None:
             "color: #RRGGBB(AA), 0xRRGGBB(AA), or a named color; default "
             "white), 'outline_width' (0-20, default 3), 'outline_color' "
             "(default black), 'box_color' (optional background box behind the "
-            "text), 'align' (top/center/bottom, default bottom). Text is "
-            "horizontally centered. The 'effects' key is reserved for a future "
+            "text), 'box_padding' (box padding in px, 0-100, default 12; "
+            "only with a box), 'box_opacity' (0-1; makes the box "
+            "semi-transparent, or adds a black scrim when 'box_color' is "
+            "absent; needs a hex/0x 'box_color'), 'align' (top/center/bottom, "
+            "default bottom), 'halign' (left/center/right, default center), "
+            "'offset_x'/'offset_y' (signed px shift, -1000..1000, default 0), "
+            "'margin_x'/'margin_y' (extra safe-margin px, 0-1000, default 0), "
+            "'bold'/'italic' (booleans, default false; resolved via sibling "
+            "font files, falling back to the base font), 'shadow' (boolean, "
+            "default false) with 'shadow_color' (default black), "
+            "'shadow_x'/'shadow_y' (-50..50, default 2) and 'shadow_blur' "
+            "(0-20, default 0; approximated, drawtext shadows are "
+            "hard-edged). The 'effects' key is reserved for a future "
             "release and is rejected today. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is preserved. "
             "Inputs must live under input/footage/ or input/resources/"
@@ -395,7 +669,9 @@ def register(server: MCPServer) -> None:
                 text_path = tmp_dir / f"caption_{index}.txt"
                 text_path.write_text(caption["text"], encoding="utf-8")
                 caption["text_path"] = text_path
-            filtergraph = ",".join(_drawtext_filter(c) for c in parsed)
+            filtergraph = ",".join(
+                f for c in parsed for f in _drawtext_filters(c)
+            )
             argv = [
                 "-hide_banner", "-loglevel", "error", "-n",
                 "-i", str(resolved),

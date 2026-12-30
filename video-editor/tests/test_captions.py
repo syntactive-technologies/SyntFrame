@@ -434,3 +434,392 @@ def test_missing_input(call_error) -> None:
         },
     )
     assert text, "expected a non-empty error message for missing input"
+
+
+# ---------------------------------------------------------------------------
+# new options: positioning, shadow, box padding/scrim, bold/italic
+# ---------------------------------------------------------------------------
+
+OUT_POSITION = "___cap_position.mp4"
+OUT_SHADOW = "___cap_shadow.mp4"
+OUT_SCRIM = "___cap_scrim.mp4"
+OUT_STYLED_FLAGS = "___cap_flags.mp4"
+
+
+def test_captions_positioning(call, clips) -> None:
+    # Left/top with margins and offsets, right/bottom, and a centered
+    # caption shifted only by offsets (margins ignored when centered).
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "left top",
+                    "start": 0.0,
+                    "end": 0.7,
+                    "halign": "left",
+                    "align": "top",
+                    "margin_x": 20,
+                    "margin_y": 10,
+                    "offset_x": 5,
+                    "offset_y": -4,
+                },
+                {
+                    "text": "right bottom",
+                    "start": 0.7,
+                    "end": 1.4,
+                    "halign": "right",
+                    "align": "bottom",
+                    "margin_x": 30,
+                    "margin_y": 12,
+                },
+                {
+                    "text": "centered shift",
+                    "start": 1.4,
+                    "end": 2.0,
+                    "offset_x": -15,
+                    "offset_y": 8,
+                },
+            ],
+            "output_name": OUT_POSITION,
+        },
+    )
+    assert payload["caption_count"] == 3, payload
+    assert payload["output_size_bytes"] > 0, payload
+    assert (project.OUTPUT_DIR / OUT_POSITION).is_file()
+
+
+def test_captions_shadow_and_box(call, clips) -> None:
+    # Shadow (with blur halo) combined with a padded, semi-transparent box.
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "shadowed",
+                    "start": 0.0,
+                    "end": 1.0,
+                    "shadow": True,
+                    "shadow_color": "#000000",
+                    "shadow_x": 3,
+                    "shadow_y": -2,
+                    "shadow_blur": 4,
+                    "box_color": "#202020",
+                    "box_opacity": 0.6,
+                    "box_padding": 8,
+                },
+                {
+                    "text": "plain shadow",
+                    "start": 1.0,
+                    "end": 2.0,
+                    "shadow": True,
+                },
+            ],
+            "output_name": OUT_SHADOW,
+        },
+    )
+    assert payload["caption_count"] == 2, payload
+    assert payload["output_size_bytes"] > 0, payload
+    assert (project.OUTPUT_DIR / OUT_SHADOW).is_file()
+
+
+def test_captions_scrim_only(call, clips) -> None:
+    # box_opacity without box_color adds a semi-transparent black scrim.
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "scrim",
+                    "start": 0.0,
+                    "end": 2.0,
+                    "box_opacity": 0.5,
+                    "box_padding": 16,
+                }
+            ],
+            "output_name": OUT_SCRIM,
+        },
+    )
+    assert payload["caption_count"] == 1, payload
+    assert payload["output_size_bytes"] > 0, payload
+    assert (project.OUTPUT_DIR / OUT_SCRIM).is_file()
+
+
+def test_captions_bold_italic_flags(call, clips) -> None:
+    # Explicit flags plus a multi-line caption; "georgia bold" keeps its
+    # name-based style while italic is requested via flag.
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "Bold line\nSecond line",
+                    "start": 0.0,
+                    "end": 1.0,
+                    "font": "arial",
+                    "bold": True,
+                },
+                {
+                    "text": "Bold italic",
+                    "start": 1.0,
+                    "end": 2.0,
+                    "font": "georgia bold",
+                    "italic": True,
+                },
+            ],
+            "output_name": OUT_STYLED_FLAGS,
+        },
+    )
+    assert payload["caption_count"] == 2, payload
+    assert payload["output_size_bytes"] > 0, payload
+    assert (project.OUTPUT_DIR / OUT_STYLED_FLAGS).is_file()
+
+
+def test_captions_bad_halign(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "halign": "middle"}
+            ],
+        },
+    )
+    assert "halign must be one of" in text, _first(text)
+
+
+def test_captions_fractional_offset(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "offset_x": 1.5}
+            ],
+        },
+    )
+    assert "must be a whole number" in text, _first(text)
+
+
+def test_captions_negative_margin(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "margin_y": -1}
+            ],
+        },
+    )
+    assert "must be between 0 and 1000" in text, _first(text)
+
+
+def test_captions_bad_shadow(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "shadow_x": 51}
+            ],
+        },
+    )
+    assert "must be between -50 and 50" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "shadow_blur": 21}
+            ],
+        },
+    )
+    assert "must be between 0 and 20" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "shadow_color": "nope!"}
+            ],
+        },
+    )
+    assert "must be a color" in text, _first(text)
+
+
+def test_captions_non_bool_bold(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "bold": 1}
+            ],
+        },
+    )
+    assert "must be a boolean" in text, _first(text)
+
+
+def test_captions_bad_box_opacity(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "box_opacity": 1.5}
+            ],
+        },
+    )
+    assert "must be between 0 and 1" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "hi",
+                    "start": 0.0,
+                    "end": 1.0,
+                    "box_color": "black",
+                    "box_opacity": 0.5,
+                }
+            ],
+        },
+    )
+    assert "hex" in text and "0x" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "box_padding": 101}
+            ],
+        },
+    )
+    assert "must be between 0 and 100" in text, _first(text)
+
+
+# ---------------------------------------------------------------------------
+# unit tests for the filter builder (no FFmpeg, no Windows fonts needed)
+# ---------------------------------------------------------------------------
+
+from video_editor.tools import captions as _captions_mod  # noqa: E402
+
+
+def _unit_caption(**overrides: Any) -> dict[str, Any]:
+    caption: dict[str, Any] = {
+        "text": "hi",
+        "start": 0.0,
+        "end": 1.0,
+        "font": Path("C:/Windows/Fonts/arial.ttf"),
+        "text_path": Path("caption_0.txt"),
+        "size": 64,
+        "color": "white",
+        "outline_width": 3,
+        "outline_color": "black",
+        "box_color": None,
+        "box_padding": 12,
+        "align": "bottom",
+        "halign": "center",
+        "offset_x": 0,
+        "offset_y": 0,
+        "margin_x": 0,
+        "margin_y": 0,
+        "shadow": False,
+        "shadow_color": "black",
+        "shadow_x": 2,
+        "shadow_y": 2,
+        "shadow_blur": 0,
+    }
+    caption.update(overrides)
+    return caption
+
+
+def test_unit_default_filter_is_unchanged() -> None:
+    (filter_text,) = _captions_mod._drawtext_filters(_unit_caption())
+    assert "x=(w-text_w)/2" in filter_text
+    assert "y=h-text_h-h*0.06" in filter_text
+    assert "box=1" not in filter_text
+    assert "shadowcolor" not in filter_text
+
+
+def test_unit_positioning_expressions() -> None:
+    assert (
+        _captions_mod._x_expression("left", margin_x=20, offset_x=5)
+        == "w*0.06+25"
+    )
+    assert (
+        _captions_mod._x_expression("right", margin_x=30, offset_x=-5)
+        == "w-text_w-w*0.06-35"
+    )
+    assert (
+        _captions_mod._x_expression("center", margin_x=99, offset_x=-15)
+        == "(w-text_w)/2-15"
+    )
+    assert (
+        _captions_mod._y_expression("top", margin_y=10, offset_y=-4)
+        == "h*0.06+6"
+    )
+    assert (
+        _captions_mod._y_expression("bottom", margin_y=12, offset_y=0)
+        == "h-text_h-h*0.06-12"
+    )
+    assert (
+        _captions_mod._y_expression("center", margin_y=99, offset_y=8)
+        == "(h-text_h)/2+8"
+    )
+
+
+def test_unit_shadow_and_box() -> None:
+    filters = _captions_mod._drawtext_filters(
+        _unit_caption(
+            shadow=True,
+            shadow_color="#000000",
+            shadow_x=3,
+            shadow_y=-2,
+            shadow_blur=4,
+            box_color="#20202099",
+            box_padding=8,
+        )
+    )
+    # Halo first (expanded offset, shadow sign-aware), then the main pass.
+    assert len(filters) == 2
+    assert "shadowx=7" in filters[0] and "shadowy=-6" in filters[0]
+    assert "shadowx=3" in filters[1] and "shadowy=-2" in filters[1]
+    assert "boxcolor='#20202099'" in filters[1]
+    assert "boxborderw=8" in filters[1]
+    # No halo without blur, but the shadow itself is still emitted.
+    (only,) = _captions_mod._drawtext_filters(_unit_caption(shadow=True))
+    assert "shadowx=2" in only and "shadowy=2" in only
+
+
+def test_unit_apply_alpha() -> None:
+    assert _captions_mod._apply_alpha("#202020", 0.5) == "#20202080"
+    assert _captions_mod._apply_alpha("#F80", 0.5) == "#FF880080"
+    assert _captions_mod._apply_alpha("#20202099", 1.0) == "#20202099"
+    assert _captions_mod._apply_alpha("0x112233", 0.5) == "#11223380"
+    assert _captions_mod._apply_alpha("black", 0.5) == "black"
+    with pytest.raises(Exception):  # ToolError from the strict path
+        _captions_mod._apply_alpha("black", 0.5, strict=True)
+
+
+def test_unit_font_style_split() -> None:
+    assert _captions_mod._split_font_style("georgia bold") == (
+        "georgia",
+        True,
+        False,
+    )
+    assert _captions_mod._split_font_style("arial italic") == (
+        "arial",
+        False,
+        True,
+    )
+    assert _captions_mod._split_font_style("arial black") == (
+        "arial black",
+        False,
+        False,
+    )
