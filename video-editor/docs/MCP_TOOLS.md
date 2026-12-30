@@ -873,44 +873,51 @@ name invalid or already exists; FFmpeg failure.
 
 ### `wipe_video`
 
-Join two videos with a straight, moving wipe boundary in a single FFmpeg
-render — the before/after reveal. The outgoing clip plays alone until
-`duration` seconds before its end; during that window the incoming clip
-progressively replaces it behind a boundary that moves across the frame; the
-incoming clip then plays alone to its end. Output duration is
-`outgoing + incoming - duration`, so `duration` must be `> 0` and no longer
-than the shorter input. Implemented with FFmpeg's `xfade` filter
-(`wiperight`/`wipeleft`/`wipedown`/`wipeup`); both clips are first normalised
-onto the outgoing clip's resolution and frame rate (aspect preserved, centred
-on a black pad), so the inputs may differ in size and frame rate. The wipe
-edge is a hard edge — `xfade` has no boundary-line option, so no coloured
-boundary line is drawn. This is a standalone two-input tool: the timeline /
-compositor has no transition concept yet, so a wipe cannot be inserted into
-`render_composite` projects.
+Join two videos with a transition in a single FFmpeg render. The outgoing
+clip plays alone until `duration` seconds before its end; during that window
+the incoming clip progressively takes over; the incoming clip then plays
+alone to its end. Output duration is `outgoing + incoming - duration`, so
+`duration` must be `> 0` and no longer than the shorter input. Implemented
+with FFmpeg's `xfade` filter; both clips are first normalised onto the
+outgoing clip's resolution and frame rate (aspect preserved, centred on a
+black pad), so the inputs may differ in size and frame rate. `transition`
+selects the family: `wipe` (a straight moving boundary — the before/after
+reveal), `slide` and `smooth` (the incoming clip slides in with a hard or
+feathered edge) take a `direction` (travel direction; `left_to_right` maps
+to `*right`, `top_to_bottom` to `*down`, etc.), while `fade`, `dissolve`,
+`fadeblack`, `fadewhite`, and `fadegrays` are direction-independent and
+ignore `direction`. The wipe/slide edge is a hard edge — `xfade` has no
+boundary-line option, so no coloured boundary line is drawn. This is a
+standalone two-input tool: the timeline / compositor has no transition
+concept yet, so a transition cannot be inserted into `render_composite`
+projects.
 
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `outgoing` | string | *(required)* | The clip being replaced (visible at the start). Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and have a video stream. |
 | `incoming` | string | *(required)* | The clip revealed by the wipe (fills the frame at the end). Same input rules as `outgoing`. |
 | `duration` | number | `1.0` | Transition length in seconds; must be `> 0` and `<= min(outgoing duration, incoming duration)`. |
-| `direction` | string | `left_to_right` | Boundary travel direction: `left_to_right`, `right_to_left`, `top_to_bottom`, or `bottom_to_top`. |
+| `transition` | string | `wipe` | Transition family: `wipe`, `slide`, or `smooth` (directional), or `fade`, `dissolve`, `fadeblack`, `fadewhite`, or `fadegrays` (direction-independent). |
+| `direction` | string | `left_to_right` | Travel direction for `wipe`/`slide`/`smooth`: `left_to_right`, `right_to_left`, `top_to_bottom`, or `bottom_to_top`. Ignored for the direction-independent transitions. |
 | `audio_mode` | string | `mix` | `mix` crossfades the two tracks (outgoing fades out, incoming fades in from the transition start); `outgoing` keeps only the outgoing track; `incoming` keeps only the incoming track (requires an audio stream); `none` drops audio. |
-| `output_name` | string | `<outgoing stem>_wipe.mp4` | Optional; bare filename in `output/` (D-015). |
+| `output_name` | string | `<outgoing stem>_<transition>.mp4` | Optional; bare filename in `output/` (D-015). |
 
 Behavior: inputs are only ever read (D-004); refuses to overwrite (D-003).
 
 **Returns:** the shared render result (see Conventions) plus `outgoing`
-(project-relative), `incoming`, `direction`, `duration` (the transition
-length), `transition_start` (seconds into the outgoing clip where the wipe
+(project-relative), `incoming`, `transition`, `direction` (`null` for the
+direction-independent transitions), `duration` (the transition length),
+`transition_start` (seconds into the outgoing clip where the transition
 begins), `audio_mode`, `width`, `height`, and `fps` (the outgoing clip's
 geometry, which the output is normalised to).
 
 **Errors:** input without a video stream (for either role); duration of either
-input could not be probed; unknown `direction` or `audio_mode`; `duration`
-not a number, `<= 0`, or longer than the shorter input; outgoing resolution
-or frame rate could not be probed; `audio_mode` `outgoing` on an outgoing clip
-without an audio stream, or `incoming` on an incoming clip without one;
-output name invalid or already exists; FFmpeg failure.
+input could not be probed; unknown `transition`, `direction`, or
+`audio_mode`; `duration` not a number, `<= 0`, or longer than the shorter
+input; outgoing resolution or frame rate could not be probed; `audio_mode`
+`outgoing` on an outgoing clip without an audio stream, or `incoming` on an
+incoming clip without one; output name invalid or already exists; FFmpeg
+failure.
 
 ---
 

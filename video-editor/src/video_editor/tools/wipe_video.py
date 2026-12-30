@@ -1,24 +1,26 @@
-"""Before/after wipe transition tool (``wipe_video``).
+"""Two-clip transition tool (``wipe_video``).
 
-Joins two videos with a straight, moving wipe boundary in a single FFmpeg
-render. The outgoing video plays alone until ``duration`` seconds before its
-end; during that window the incoming video progressively replaces it behind
-a boundary that moves across the frame; afterwards the incoming video plays
-alone to its end. The output duration is therefore
+Joins two videos with a transition in a single FFmpeg render. The outgoing
+video plays alone until ``duration`` seconds before its end; during that
+window the incoming video progressively takes over; afterwards the incoming
+video plays alone to its end. The output duration is therefore
 ``outgoing + incoming - duration`` and both clips must cover the transition
 window (``duration <= min(outgoing, incoming)``).
 
-Implementation: FFmpeg's ``xfade`` filter with a ``wipe*`` transition
-(``left_to_right`` -> ``wiperight``, ``right_to_left`` -> ``wipeleft``,
-``top_to_bottom`` -> ``wipedown``, ``bottom_to_top`` -> ``wipeup``), with
-``duration`` set to the transition length and ``offset`` set to
-``outgoing_duration - duration``. ``xfade`` requires both inputs to share
-resolution, frame rate and pixel format, so each clip is first normalised
-onto the outgoing geometry (aspect preserved, centred on a black pad, same
-scaling convention as ``common._concat_reencode``), resampled to the
-outgoing frame rate, and converted to ``yuv420p``. ``xfade`` has no
-boundary-line option, so the wipe edge is a hard edge (``softedge=0``); a
-coloured boundary line is not supported by this implementation.
+Implementation: FFmpeg's ``xfade`` filter. The ``transition`` parameter
+selects the family: ``wipe``, ``slide`` and ``smooth`` take a ``direction``
+(``left_to_right`` -> ``*right``, ``right_to_left`` -> ``*left``,
+``top_to_bottom`` -> ``*down``, ``bottom_to_top`` -> ``*up``), while
+``fade``, ``dissolve``, ``fadeblack``, ``fadewhite`` and ``fadegrays`` are
+direction-independent. ``xfade`` is given ``duration`` set to the transition
+length and ``offset`` set to ``outgoing_duration - duration``. ``xfade``
+requires both inputs to share resolution, frame rate and pixel format, so
+each clip is first normalised onto the outgoing geometry (aspect preserved,
+centred on a black pad, same scaling convention as
+``common._concat_reencode``), resampled to the outgoing frame rate, and
+converted to ``yuv420p``. ``xfade`` has no boundary-line option, so the
+wipe/slide edges are hard edges (``softedge=0``); a coloured boundary line
+is not supported by this implementation.
 
 Audio crossfades by default (``mix``: the outgoing track fades out and the
 incoming track fades in, delayed to the transition start, then ``amix``-ed);
@@ -61,18 +63,48 @@ _DIRECTIONS = (
 # ``xfade`` names its wipes by the direction the incoming clip sweeps in
 # from, which is the opposite of the boundary's direction of travel:
 # ``wiperight`` reveals the incoming clip from the left edge.
-_XFADE_TRANSITIONS = {
-    "left_to_right": "wiperight",
-    "right_to_left": "wipeleft",
-    "top_to_bottom": "wipedown",
-    "bottom_to_top": "wipeup",
+# Directional transition families. ``direction`` names the direction of
+# travel, and each family's xfade name carries the matching suffix:
+# ``wiperight`` reveals the incoming clip from the left edge and
+# ``slideright`` slides it in from the left, both moving right.
+_DIRECTIONAL_TRANSITIONS = {
+    "wipe": {
+        "left_to_right": "wiperight",
+        "right_to_left": "wipeleft",
+        "top_to_bottom": "wipedown",
+        "bottom_to_top": "wipeup",
+    },
+    "slide": {
+        "left_to_right": "slideright",
+        "right_to_left": "slideleft",
+        "top_to_bottom": "slidedown",
+        "bottom_to_top": "slideup",
+    },
+    "smooth": {
+        "left_to_right": "smoothright",
+        "right_to_left": "smoothleft",
+        "top_to_bottom": "smoothdown",
+        "bottom_to_top": "smoothup",
+    },
 }
+# Non-directional transitions: ``direction`` does not apply.
+_NONDIECTIONAL_TRANSITIONS = {
+    "fade": "fade",
+    "dissolve": "dissolve",
+    "fadeblack": "fadeblack",
+    "fadewhite": "fadewhite",
+    "fadegrays": "fadegrays",
+}
+_TRANSITIONS = (
+    *tuple(_DIRECTIONAL_TRANSITIONS),
+    *tuple(_NONDIECTIONAL_TRANSITIONS),
+)
 _AUDIO_MODES = ("mix", "outgoing", "incoming", "none")
 _DEFAULT_DURATION = 1.0
 
 
-def _default_name(resolved: Path) -> str:
-    return f"{resolved.stem}_wipe.mp4"
+def _default_name(resolved: Path, transition: str = "wipe") -> str:
+    return f"{resolved.stem}_{transition}.mp4"
 
 
 # ---------------------------------------------------------------------------
@@ -171,33 +203,39 @@ def _audio_chain(
 
 
 def register(server: MCPServer) -> None:
-    """Register the wipe-transition tool on *server*."""
+    """Register the two-clip transition tool on *server*."""
 
     @server.tool(
         name="wipe_video",
-        title="Wipe transition",
+        title="Transition",
         description=(
-            "Join two videos with a straight moving wipe boundary in one "
-            "render (before/after reveal). The outgoing clip plays alone "
-            "until duration seconds before its end, then the incoming clip "
-            "progressively replaces it behind a boundary moving "
-            "left_to_right (default), right_to_left, top_to_bottom, or "
-            "bottom_to_top, and then plays alone to its end. Output duration "
-            "is outgoing + incoming - duration, so duration must be > 0 and "
-            "no longer than the shorter input. The incoming clip is scaled "
-            "(aspect preserved, centred) to the outgoing clip's resolution "
-            "and frame rate. The wipe edge is a hard edge; no boundary line "
-            "is drawn. audio_mode: 'mix' (default, crossfade), 'outgoing', "
-            "'incoming', or 'none'. Inputs must live under input/footage/, "
-            "input/resources/<category>/, or output/ (earlier renders chain "
-            "in). Output is a bare filename inside output/ (default: "
-            "<outgoing stem>_wipe.mp4) and is never overwritten."
+            "Join two videos with a transition in one render. The outgoing "
+            "clip plays alone until duration seconds before its end, then "
+            "the incoming clip takes over over duration seconds, and then "
+            "plays alone to its end. Output duration is outgoing + "
+            "incoming - duration, so duration must be > 0 and no longer "
+            "than the shorter input. transition: 'wipe' (default, straight "
+            "moving boundary), 'slide' and 'smooth' (incoming clip slides "
+            "in with a hard or feathered edge), or a direction-independent "
+            "'fade', 'dissolve', 'fadeblack', 'fadewhite', or 'fadegrays'. "
+            "direction applies to wipe/slide/smooth only: 'left_to_right' "
+            "(default), 'right_to_left', 'top_to_bottom', or "
+            "'bottom_to_top'; it is ignored for the others. The incoming "
+            "clip is scaled (aspect preserved, centred) to the outgoing "
+            "clip's resolution and frame rate. The wipe/slide edge is a "
+            "hard edge; no boundary line is drawn. audio_mode: 'mix' "
+            "(default, crossfade), 'outgoing', 'incoming', or 'none'. "
+            "Inputs must live under input/footage/, "
+            "input/resources/<category>/, or output/ (earlier renders "
+            "chain in). Output is a bare filename inside output/ (default: "
+            "<outgoing stem>_<transition>.mp4) and is never overwritten."
         ),
     )
     def wipe_video(
         outgoing: str,
         incoming: str,
         duration: float = _DEFAULT_DURATION,
+        transition: str = "wipe",
         direction: str = "left_to_right",
         audio_mode: str = "mix",
         output_name: str | None = None,
@@ -230,17 +268,29 @@ def register(server: MCPServer) -> None:
                 "the wipe needs a probed duration"
             )
 
-        if direction not in _DIRECTIONS:
+        if transition not in _TRANSITIONS:
             raise ToolError(
-                f"direction must be one of {', '.join(_DIRECTIONS)}, "
-                f"got {direction!r}"
+                f"transition must be one of {', '.join(_TRANSITIONS)}, "
+                f"got {transition!r}"
             )
+        if transition in _DIRECTIONAL_TRANSITIONS:
+            if direction not in _DIRECTIONS:
+                raise ToolError(
+                    f"direction must be one of {', '.join(_DIRECTIONS)}, "
+                    f"got {direction!r}"
+                )
+            xfade_name = _DIRECTIONAL_TRANSITIONS[transition][direction]
+            result_direction: str | None = direction
+        else:
+            # Direction-independent transition: ``direction`` is ignored.
+            xfade_name = _NONDIECTIONAL_TRANSITIONS[transition]
+            result_direction = None
         if audio_mode not in _AUDIO_MODES:
             raise ToolError(
                 f"audio_mode must be one of {', '.join(_AUDIO_MODES)}, "
                 f"got {audio_mode!r}"
             )
-        transition = _as_duration(duration, out_duration, in_duration)
+        transition_duration = _as_duration(duration, out_duration, in_duration)
 
         out_video = out_summary["video"][0]
         width, height = out_video.get("width"), out_video.get("height")
@@ -269,15 +319,17 @@ def register(server: MCPServer) -> None:
                 "needs one (use 'outgoing', 'mix', or 'none' instead)"
             )
 
-        start = out_duration - transition
-        total = out_duration + in_duration - transition
+        start = out_duration - transition_duration
+        total = out_duration + in_duration - transition_duration
         delay_ms = int(round(start * 1000))
 
-        resolved_out = _resolve_output(output_name, default=_default_name(out_path_in))
+        resolved_out = _resolve_output(
+            output_name, default=_default_name(out_path_in, transition)
+        )
 
         # Video chain: normalise both clips onto the outgoing geometry
         # (xfade requires identical resolution, frame rate and pixel
-        # format), then let xfade run the wipe: it starts ``duration``
+        # format), then let xfade run the transition: it starts ``duration``
         # seconds before the outgoing clip ends and runs for ``duration``
         # seconds, after which the incoming clip continues to its end.
         filters: list[str] = [
@@ -289,8 +341,8 @@ def register(server: MCPServer) -> None:
                 1, trim_end=in_duration, fps=fps,
                 width=width, height=height, fmt="yuv420p", label="b",
             ),
-            f"[a][b]xfade=transition={_XFADE_TRANSITIONS[direction]}"
-            f":duration={_fmt(transition)}:offset={_fmt(start)}[vout]",
+            f"[a][b]xfade=transition={xfade_name}"
+            f":duration={_fmt(transition_duration)}:offset={_fmt(start)}[vout]",
         ]
 
         # Audio chain per audio_mode, finalised to exactly the total duration.
@@ -301,7 +353,7 @@ def register(server: MCPServer) -> None:
                 filters.append(
                     _audio_chain(
                         0, trim_end=out_duration, delay_ms=0,
-                        fade=("out", start, transition), label="aud_o",
+                        fade=("out", start, transition_duration), label="aud_o",
                     )
                 )
                 sources.append("[aud_o]")
@@ -309,7 +361,7 @@ def register(server: MCPServer) -> None:
                 filters.append(
                     _audio_chain(
                         1, trim_end=in_duration, delay_ms=delay_ms,
-                        fade=("in", start, transition), label="aud_i",
+                        fade=("in", start, transition_duration), label="aud_i",
                     )
                 )
                 sources.append("[aud_i]")
@@ -365,8 +417,9 @@ def register(server: MCPServer) -> None:
             {
                 "outgoing": _rel(out_path_in),
                 "incoming": _rel(in_path),
-                "direction": direction,
-                "duration": transition,
+                "transition": transition,
+                "direction": result_direction,
+                "duration": transition_duration,
                 "transition_start": start,
                 "audio_mode": audio_mode,
                 "width": width,
