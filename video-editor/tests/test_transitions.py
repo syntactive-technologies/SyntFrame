@@ -142,7 +142,7 @@ def clips(media) -> dict[str, Path]:
 # ---------------------------------------------------------------------------
 
 
-def test_default_is_wipe_left_to_right(call, tmp_path):
+def test_default_is_wipe_left_to_right(call, tmp_path, clips):
     payload, argv = _render_with_argv(
         call,
         "wipe_video",
@@ -163,7 +163,7 @@ def test_default_is_wipe_left_to_right(call, tmp_path):
 
 @pytest.mark.parametrize("family", sorted(EXPECTED_DIRECTIONAL))
 @pytest.mark.parametrize("direction", DIRECTIONS)
-def test_directional_transitions(call, tmp_path, family, direction):
+def test_directional_transitions(call, tmp_path, family, direction, clips):
     output_name = f"___trans_{family}_{direction}.mp4"
     payload, argv = _render_with_argv(
         call,
@@ -183,7 +183,7 @@ def test_directional_transitions(call, tmp_path, family, direction):
 
 
 @pytest.mark.parametrize("transition", sorted(EXPECTED_NONDIECTIONAL))
-def test_nondirectional_transitions(call, tmp_path, transition):
+def test_nondirectional_transitions(call, tmp_path, transition, clips):
     output_name = f"___trans_{transition}.mp4"
     payload, argv = _render_with_argv(
         call,
@@ -204,7 +204,7 @@ def test_nondirectional_transitions(call, tmp_path, transition):
     ) in _fc(argv)
 
 
-def test_nondirectional_ignores_direction(call, tmp_path):
+def test_nondirectional_ignores_direction(call, tmp_path, clips):
     payload, _argv = _render_with_argv(
         call,
         "wipe_video",
@@ -220,7 +220,7 @@ def test_nondirectional_ignores_direction(call, tmp_path):
     assert payload["direction"] is None
 
 
-def test_default_output_name_uses_transition(call, tmp_path):
+def test_default_output_name_uses_transition(call, tmp_path, clips):
     payload, _argv = _render_with_argv(
         call,
         "wipe_video",
@@ -234,7 +234,7 @@ def test_default_output_name_uses_transition(call, tmp_path):
     assert payload["output"] == f"output/{FIX_OUT[:-4]}_dissolve.mp4"
 
 
-def test_total_duration_is_out_plus_in_minus_transition(call, tmp_path):
+def test_total_duration_is_out_plus_in_minus_transition(call, tmp_path, clips):
     payload, _argv = _render_with_argv(
         call,
         "wipe_video",
@@ -258,7 +258,7 @@ def test_total_duration_is_out_plus_in_minus_transition(call, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_bad_transition(call_error):
+def test_bad_transition(call_error, clips):
     text = call_error(
         "wipe_video",
         {
@@ -270,7 +270,7 @@ def test_bad_transition(call_error):
     assert "transition must be one of" in text
 
 
-def test_bad_direction_for_directional(call_error):
+def test_bad_direction_for_directional(call_error, clips):
     text = call_error(
         "wipe_video",
         {
@@ -283,7 +283,7 @@ def test_bad_direction_for_directional(call_error):
     assert "direction must be one of" in text
 
 
-def test_duration_exceeds_shorter_input(call_error):
+def test_duration_exceeds_shorter_input(call_error, clips):
     text = call_error(
         "wipe_video",
         {
@@ -296,7 +296,7 @@ def test_duration_exceeds_shorter_input(call_error):
     assert "exceeds the shorter input" in text
 
 
-def test_refuses_overwrite(call, call_error):
+def test_refuses_overwrite(call, call_error, clips):
     args = {
         "outgoing": FIX_OUT_POSIX,
         "incoming": FIX_IN_POSIX,

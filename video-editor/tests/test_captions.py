@@ -785,7 +785,7 @@ def test_captions_presets(call, call_error, clips) -> None:
     assert "lower_third" in text, _first(text)
 
 
-def test_captions_fade_slide_rotation(call, clips) -> None:
+def test_captions_fade_slide(call, clips) -> None:
     payload = call(
         "add_captions",
         {
@@ -800,7 +800,6 @@ def test_captions_fade_slide_rotation(call, clips) -> None:
                     "slide_in": 0.3,
                     "slide_out": 0.3,
                     "slide_distance": 40,
-                    "rotation": 5,
                 },
                 {
                     "text": "SHOUTED",
@@ -848,6 +847,16 @@ def test_captions_effect_timing_errors(call_error, clips) -> None:
         },
     )
     assert "between -180 and 180" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "rotation": 5}
+            ],
+        },
+    )
+    assert "rotation is not supported" in text, _first(text)
     text = call_error(
         "add_captions",
         {
@@ -928,8 +937,8 @@ def _unit_caption(**overrides: Any) -> dict[str, Any]:
 
 def test_unit_default_filter_is_unchanged() -> None:
     (filter_text,) = _captions_mod._drawtext_filters(_unit_caption())
-    assert "x=(w-text_w)/2" in filter_text
-    assert "y=h-text_h-h*0.06" in filter_text
+    assert "x='(w-text_w)/2'" in filter_text
+    assert "y='h-text_h-h*0.06'" in filter_text
     assert "box=1" not in filter_text
     assert "shadowcolor" not in filter_text
 
@@ -1023,7 +1032,7 @@ def _parse_unit(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
         "font": str(font_path),
     }
     caption.update(overrides)
-    if "end" in overrides:
+    if "end" in overrides and "duration" not in overrides:
         caption.pop("duration", None)
     return _captions_mod._parse_captions([caption], 2.0)[0]
 
@@ -1033,7 +1042,7 @@ def test_unit_parse_duration_shorthand(tmp_path: Path) -> None:
     assert parsed["start"] == 0.5
     assert parsed["end"] == 1.5
     with pytest.raises(Exception):  # ToolError: both end and duration
-        _parse_unit(tmp_path, end=1.5)
+        _parse_unit(tmp_path, end=1.5, duration=1.0)
     with pytest.raises(Exception):  # ToolError: duration must be > 0
         _parse_unit(tmp_path, duration=0)
 
@@ -1085,13 +1094,12 @@ def test_unit_fade_alpha_expression() -> None:
     assert "min(" in _captions_mod._drawtext_filter(caption)
 
 
-def test_unit_slide_and_rotation() -> None:
+def test_unit_slide() -> None:
     caption = _unit_caption(
-        start=0.0, end=1.0, slide_in=0.25, slide_out=0.25, slide_distance=40, rotation=90
+        start=0.0, end=1.0, slide_in=0.25, slide_out=0.25, slide_distance=40
     )
     filter_text = _captions_mod._drawtext_filter(caption)
-    assert "x=(w-text_w)/2-40+40*max(0,min(1,(t-0)/0.25))+40*max(0,min(1,(t-0.75)/0.25))" in filter_text
-    assert "rotation=1.5708" in filter_text
+    assert "x='(w-text_w)/2-40+40*max(0,min(1,(t-0)/0.25))+40*max(0,min(1,(t-0.75)/0.25))'" in filter_text
 
 
 def test_unit_parse_effect_defaults_and_validation(tmp_path: Path) -> None:

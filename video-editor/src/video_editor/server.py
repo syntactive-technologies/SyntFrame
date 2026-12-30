@@ -54,7 +54,7 @@ SERVER_INSTRUCTIONS = (
     "several effects in one render with combine_effects. Burn subtitles "
     "with add_captions (per-caption font, "
     "size, color, outline, box, alignment, offsets, margins, shadow, "
-    "bold/italic, presets, fade/slide in-out, rotation, and word-wrap). "
+    "bold/italic, presets, fade/slide in-out, and word-wrap). "
     "Layer resources onto footage with compose_media (background music mixed "
     "or replacing the audio, sound effects on top, and full-screen or "
     "picture-in-picture image overlays in one render). "

@@ -241,9 +241,14 @@ def _check_blur_sigma(name: str, value: Any) -> float:
     return sigma
 
 
+def _fmt_sigma(sigma: float) -> str:
+    """Render a ``gblur`` sigma without a trailing ``.0`` (``6.0`` -> ``6``)."""
+    return str(int(sigma)) if sigma == int(sigma) else repr(sigma)
+
+
 def _build_blur_filter(spec: dict[str, Any]) -> str:
     sigma = _check_blur_sigma("blur.sigma", spec.get("sigma", 5.0))
-    return f"gblur=sigma={sigma}"
+    return f"gblur=sigma={_fmt_sigma(sigma)}"
 
 
 # unsharp luma_amount (sharpen strength): must be > 0 — a zero amount is a
@@ -1198,7 +1203,7 @@ def register(server: MCPServer) -> None:
         argv = [
             "-hide_banner", "-loglevel", "error", "-n",
             "-i", str(resolved),
-            "-vf", f"gblur=sigma={strength}",
+            "-vf", f"gblur=sigma={_fmt_sigma(strength)}",
             "-map", "0:v:0", "-map", "0:a:0?",
             *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
             *_AUDIO_ARGS, *_FASTSTART,
@@ -1874,7 +1879,7 @@ def register(server: MCPServer) -> None:
             strength = (
                 5.0 if sigma is None else _check_blur_sigma("sigma", sigma)
             )
-            region_filter = f"gblur=sigma={strength}"
+            region_filter = f"gblur=sigma={_fmt_sigma(strength)}"
             default_suffix = "region_blurred"
         else:
             factor_value = (

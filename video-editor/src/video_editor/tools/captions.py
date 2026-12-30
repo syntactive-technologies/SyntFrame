@@ -634,6 +634,14 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 f"{label}.rotation must be between -180 and 180 degrees, "
                 f"got {rotation}"
             )
+        if rotation != 0:
+            # The installed FFmpeg build's drawtext has no ``rotation``
+            # option, so a non-zero angle can only ever fail at render
+            # time. Reject it up front with an actionable message.
+            raise ToolError(
+                f"{label}.rotation is not supported by this FFmpeg "
+                f"build's drawtext (got {rotation} degrees); use 0"
+            )
 
         parsed.append(
             {
@@ -780,8 +788,8 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
     halo is a wider, fainter copy of the shadow drawn underneath the main
     pass). The main pass carries the shadow itself, the outline, and the
     optional background box; shadow and box are independent and combine.
-    Both passes share the same position, fade and rotation so the shadow
-    tracks the text exactly.
+    Both passes share the same position and fade so the shadow tracks the
+    text exactly.
     """
     x_expression = _x_expression(
         caption.get("halign", "center"),
@@ -794,7 +802,6 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
         caption.get("offset_y", 0),
     )
     alpha = _alpha_expression(caption)
-    rotation = caption.get("rotation", 0.0)
     if halo:
         # Expand the shadow offset away from the anchor in the shadow's
         # direction and fade the color, so the halo reads as a soft edge.
@@ -811,8 +818,8 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
             f"fontcolor={_quote(_apply_alpha(caption.get('shadow_color', 'black'), 0.25))}",
             "borderw=0",
             f"bordercolor={_quote(caption.get('shadow_color', 'black'))}",
-            f"x={x_expression}",
-            f"y={y_expression}",
+            f"x='{x_expression}'",
+            f"y='{y_expression}'",
             f"enable='between(t,{caption['start']},{caption['end']})'",
             f"shadowcolor={_quote(caption.get('shadow_color', 'black'))}",
             f"shadowx={halo_x}",
@@ -820,8 +827,6 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
         ]
         if alpha:
             parts.append(f"alpha='{alpha}'")
-        if rotation:
-            parts.append(f"rotation={math.radians(rotation):g}")
         return "drawtext=" + ":".join(parts)
 
     parts = [
@@ -832,14 +837,12 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
         f"fontcolor={_quote(caption['color'])}",
         f"borderw={caption['outline_width']}",
         f"bordercolor={_quote(caption['outline_color'])}",
-        f"x={x_expression}",
-        f"y={y_expression}",
+        f"x='{x_expression}'",
+        f"y='{y_expression}'",
         f"enable='between(t,{caption['start']},{caption['end']})'",
     ]
     if alpha:
         parts.append(f"alpha='{alpha}'")
-    if rotation:
-        parts.append(f"rotation={math.radians(rotation):g}")
     if caption.get("shadow", False):
         parts += [
             f"shadowcolor={_quote(caption.get('shadow_color', 'black'))}",
@@ -902,7 +905,9 @@ def register(server: MCPServer) -> None:
             "duration, default 0), 'slide_in'/'slide_out' (seconds, default "
             "0; horizontal, from the left in and to the right out) with "
             "'slide_distance' (px, 1-500, default 60), and 'rotation' "
-            "(degrees, -180..180, default 0). The 'effects' key is reserved "
+            "(degrees, -180..180, default 0; must be 0 — this FFmpeg "
+            "build's drawtext has no rotation option). The 'effects' key "
+            "is reserved "
             "for a future release and is rejected today. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is preserved. "
             "Inputs must live under input/footage/ or input/resources/"
