@@ -33,6 +33,10 @@ OUT_SPECIAL = "___cap_a_special.mp4"
 OUT_CLAMPED = "___cap_a_clamped.mp4"
 OUT_VIDEO_ONLY = "___cap_c_video.mp4"
 OUT_OVERWRITE = "___cap_overwrite.mp4"
+OUT_DURATION = "___cap_a_duration.mp4"
+OUT_PRESET = "___cap_a_preset.mp4"
+OUT_FADE_SLIDE = "___cap_a_fade_slide.mp4"
+OUT_OPACITY = "___cap_a_opacity.mp4"
 
 
 def _first(text: str) -> str:
@@ -703,6 +707,189 @@ def test_captions_bad_box_opacity(call_error, clips) -> None:
     assert "must be between 0 and 100" in text, _first(text)
 
 
+def test_captions_duration_shorthand(call, clips) -> None:
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "By duration", "start": 0.2, "duration": 0.6},
+                # start + duration runs past the 2 s input: end is clamped.
+                {"text": "Clamped", "start": 1.5, "duration": 2.0},
+            ],
+            "output_name": OUT_DURATION,
+        },
+    )
+    assert payload["caption_count"] == 2, payload
+    assert payload.get("end_clamped_to_duration") is True, payload
+    assert (project.OUTPUT_DIR / OUT_DURATION).is_file()
+
+
+def test_captions_duration_errors(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "duration": 1.0}
+            ],
+        },
+    )
+    assert "not both" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {"input": FIXTURE_A_POSIX, "captions": [{"text": "hi", "start": 0.0}]},
+    )
+    assert "needs either 'end' or 'duration'" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [{"text": "hi", "start": 0.0, "duration": 0}],
+        },
+    )
+    assert "must be > 0" in text, _first(text)
+
+
+def test_captions_presets(call, call_error, clips) -> None:
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                # Explicit fields override the preset's base styling.
+                {
+                    "text": "Lower third",
+                    "start": 0.0,
+                    "end": 1.0,
+                    "preset": "lower_third",
+                    "size": 30,
+                },
+                {"text": "Karaoke line", "start": 1.0, "end": 1.8, "preset": "karaoke"},
+            ],
+            "output_name": OUT_PRESET,
+        },
+    )
+    assert payload["caption_count"] == 2, payload
+    assert (project.OUTPUT_DIR / OUT_PRESET).is_file()
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "preset": "nope"}
+            ],
+        },
+    )
+    assert "preset must be one of" in text, _first(text)
+    assert "lower_third" in text, _first(text)
+
+
+def test_captions_fade_slide_rotation(call, clips) -> None:
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "Fade and slide",
+                    "start": 0.0,
+                    "end": 1.2,
+                    "fade_in": 0.2,
+                    "fade_out": 0.2,
+                    "slide_in": 0.3,
+                    "slide_out": 0.3,
+                    "slide_distance": 40,
+                    "rotation": 5,
+                },
+                {
+                    "text": "SHOUTED",
+                    "start": 1.2,
+                    "end": 1.9,
+                    "text_transform": "upper",
+                    "max_chars_per_line": 20,
+                },
+            ],
+            "output_name": OUT_FADE_SLIDE,
+        },
+    )
+    assert payload["caption_count"] == 2, payload
+    assert (project.OUTPUT_DIR / OUT_FADE_SLIDE).is_file()
+
+
+def test_captions_effect_timing_errors(call_error, clips) -> None:
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "fade_in": 2.0}
+            ],
+        },
+    )
+    assert "exceeds the caption duration" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "fade_out": -0.5}
+            ],
+        },
+    )
+    assert "must be >= 0" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "rotation": 181}
+            ],
+        },
+    )
+    assert "between -180 and 180" in text, _first(text)
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "slide_distance": 0}
+            ],
+        },
+    )
+    assert "must be between 1 and 500" in text, _first(text)
+
+
+def test_captions_opacity(call, call_error, clips) -> None:
+    payload = call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "Faded",
+                    "start": 0.0,
+                    "end": 1.0,
+                    "color": "#FF0000",
+                    "opacity": 0.5,
+                }
+            ],
+            "output_name": OUT_OPACITY,
+        },
+    )
+    assert payload["caption_count"] == 1, payload
+    text = call_error(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {"text": "hi", "start": 0.0, "end": 1.0, "opacity": 0.5}
+            ],
+        },
+    )
+    assert "hex" in text and "0x" in text, _first(text)
+
+
 # ---------------------------------------------------------------------------
 # unit tests for the filter builder (no FFmpeg, no Windows fonts needed)
 # ---------------------------------------------------------------------------
@@ -823,3 +1010,96 @@ def test_unit_font_style_split() -> None:
         False,
         False,
     )
+
+
+def _parse_unit(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
+    """Parse one caption against a dummy font file (no FFmpeg needed)."""
+    font_path = tmp_path / "dummy.ttf"
+    font_path.write_bytes(b"not a real font")
+    caption: dict[str, Any] = {
+        "text": "Hello world",
+        "start": 0.5,
+        "duration": 1.0,
+        "font": str(font_path),
+    }
+    caption.update(overrides)
+    if "end" in overrides:
+        caption.pop("duration", None)
+    return _captions_mod._parse_captions([caption], 2.0)[0]
+
+
+def test_unit_parse_duration_shorthand(tmp_path: Path) -> None:
+    parsed = _parse_unit(tmp_path)
+    assert parsed["start"] == 0.5
+    assert parsed["end"] == 1.5
+    with pytest.raises(Exception):  # ToolError: both end and duration
+        _parse_unit(tmp_path, end=1.5)
+    with pytest.raises(Exception):  # ToolError: duration must be > 0
+        _parse_unit(tmp_path, duration=0)
+
+
+def test_unit_parse_preset_override(tmp_path: Path) -> None:
+    parsed = _parse_unit(tmp_path, end=1.5, preset="lower_third")
+    assert parsed["halign"] == "left"
+    assert parsed["size"] == 48
+    assert parsed["box_color"] == "#000000CC"
+    assert parsed["bold"] is True
+    overridden = _parse_unit(
+        tmp_path, end=1.5, preset="lower_third", size=30, halign="right"
+    )
+    assert overridden["size"] == 30
+    assert overridden["halign"] == "right"
+    with pytest.raises(Exception):  # ToolError
+        _parse_unit(tmp_path, end=1.5, preset="nope")
+
+
+def test_unit_parse_opacity_bakes_alpha(tmp_path: Path) -> None:
+    parsed = _parse_unit(tmp_path, end=1.5, color="#FF0000", opacity=0.5)
+    assert parsed["color"] == "#FF000080"
+    with pytest.raises(Exception):  # ToolError: named color cannot take alpha
+        _parse_unit(tmp_path, end=1.5, opacity=0.5)
+
+
+def test_unit_parse_text_transform_and_wrap(tmp_path: Path) -> None:
+    assert _parse_unit(tmp_path, end=1.5, text_transform="upper")["text"] == "HELLO WORLD"
+    assert _parse_unit(tmp_path, end=1.5, text="hello world", text_transform="title")["text"] == "Hello World"
+    wrapped = _parse_unit(
+        tmp_path, end=1.5, text="the quick brown fox", max_chars_per_line=10
+    )
+    assert wrapped["text"] == "the quick\nbrown fox"
+
+
+def test_unit_wrap_text() -> None:
+    assert _captions_mod._wrap_text("the quick brown fox", 10) == "the quick\nbrown fox"
+    assert _captions_mod._wrap_text("supercalifragilistic", 8) == "supercal\nifragili\nstic"
+    assert _captions_mod._wrap_text("  spaced   out  ", 20) == "spaced out"
+    assert _captions_mod._wrap_text("short", 10) == "short"
+
+
+def test_unit_fade_alpha_expression() -> None:
+    caption = _unit_caption(start=0.0, end=1.0, fade_in=0.2)
+    assert "alpha='if(lt(t,0.2),max(0,(t-0)/0.2),1)'" in _captions_mod._drawtext_filter(caption)
+    caption = _unit_caption(start=0.0, end=1.0, fade_out=0.3)
+    assert "alpha='if(gt(t,0.7),max(0,(1-t)/0.3),1)'" in _captions_mod._drawtext_filter(caption)
+    caption = _unit_caption(start=0.0, end=1.0, fade_in=0.2, fade_out=0.3)
+    assert "min(" in _captions_mod._drawtext_filter(caption)
+
+
+def test_unit_slide_and_rotation() -> None:
+    caption = _unit_caption(
+        start=0.0, end=1.0, slide_in=0.25, slide_out=0.25, slide_distance=40, rotation=90
+    )
+    filter_text = _captions_mod._drawtext_filter(caption)
+    assert "x=(w-text_w)/2-40+40*max(0,min(1,(t-0)/0.25))+40*max(0,min(1,(t-0.75)/0.25))" in filter_text
+    assert "rotation=1.5708" in filter_text
+
+
+def test_unit_parse_effect_defaults_and_validation(tmp_path: Path) -> None:
+    parsed = _parse_unit(tmp_path, end=1.5)
+    assert parsed["fade_in"] == 0.0
+    assert parsed["slide_distance"] == 60
+    assert parsed["rotation"] == 0.0
+    with pytest.raises(Exception):  # ToolError: fade longer than the span
+        _parse_unit(tmp_path, end=1.5, fade_in=2.0)
+    with pytest.raises(Exception):  # ToolError: rotation out of range
+        _parse_unit(tmp_path, end=1.5, rotation=181)

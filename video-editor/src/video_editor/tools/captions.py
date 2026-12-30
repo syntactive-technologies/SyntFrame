@@ -4,7 +4,9 @@
 ``enable='between(t,start,end)'``. Each caption carries its own font, size,
 color, outline, optional background box, horizontal/vertical alignment with
 offsets and safe margins, optional shadow, and bold/italic style flags, so a
-single render can mix styles freely. Caption text is passed to drawtext
+single render can mix styles freely. Captions may also fade in/out, slide
+in/out, rotate, wrap at a maximum line width, and be styled via presets.
+Caption text is passed to drawtext
 through temporary ``textfile`` files, which keeps arbitrary characters
 (quotes, colons, commas, unicode, newlines) out of the filtergraph escaping
 rules.
@@ -46,9 +48,14 @@ _CAPTION_KEYS = {
     "text",
     "start",
     "end",
+    "duration",
+    "preset",
     "font",
     "size",
     "color",
+    "opacity",
+    "text_transform",
+    "max_chars_per_line",
     "outline_width",
     "outline_color",
     "box_color",
@@ -67,6 +74,12 @@ _CAPTION_KEYS = {
     "shadow_x",
     "shadow_y",
     "shadow_blur",
+    "fade_in",
+    "fade_out",
+    "slide_in",
+    "slide_out",
+    "slide_distance",
+    "rotation",
 }
 
 _FONT_SUFFIXES = (".ttf", ".otf", ".ttc")
@@ -115,6 +128,53 @@ _COLOR_RE = re.compile(
 
 _ALIGNMENTS = ("top", "center", "bottom")
 _HALIGNMENTS = ("left", "center", "right")
+_TEXT_TRANSFORMS = ("none", "upper", "lower", "title")
+
+# Named base styles merged *under* the caption's explicit fields. Only
+# _CAPTION_KEYS entries may appear here; preset values go through the same
+# validation as hand-written ones.
+_CAPTION_PRESETS: dict[str, dict[str, Any]] = {
+    "subtitle": {"color": "white", "outline_width": 3, "outline_color": "black"},
+    "lower_third": {
+        "halign": "left",
+        "align": "bottom",
+        "bold": True,
+        "size": 48,
+        "color": "white",
+        "outline_width": 0,
+        "box_color": "#000000CC",
+        "box_padding": 16,
+        "margin_x": 24,
+        "margin_y": 24,
+        "shadow": True,
+    },
+    "karaoke": {
+        "bold": True,
+        "size": 72,
+        "color": "yellow",
+        "outline_width": 4,
+        "outline_color": "black",
+        "align": "center",
+    },
+    "news": {
+        "halign": "left",
+        "align": "top",
+        "bold": True,
+        "size": 44,
+        "color": "white",
+        "outline_width": 0,
+        "box_color": "#003366DD",
+        "box_padding": 12,
+        "margin_x": 24,
+        "margin_y": 24,
+    },
+    "minimal": {
+        "outline_width": 0,
+        "color": "white",
+        "shadow": True,
+        "shadow_blur": 4,
+    },
+}
 
 _MAX_TEXT_CHARS = 500
 
@@ -330,12 +390,40 @@ def _check_time(raw: Any, label: str) -> float:
     return value
 
 
+def _wrap_text(text: str, max_chars: int) -> str:
+    """Word-wrap *text* to at most *max_chars* characters per line.
+
+    Words longer than the limit are hard-split. Whitespace runs collapse to
+    single spaces; line breaks in the result separate drawtext lines.
+    """
+    lines: list[str] = []
+    current = ""
+    for word in text.split():
+        if len(word) > max_chars:
+            if current:
+                lines.append(current)
+                current = ""
+            for offset in range(0, len(word), max_chars):
+                lines.append(word[offset : offset + max_chars])
+            continue
+        candidate = f"{current} {word}" if current else word
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return "\n".join(lines)
+
+
 def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
     """Validate the ``captions`` list and normalize every caption.
 
-    *start*/*end* are seconds; *end* is clamped to the probed input duration
-    (a caption starting past the end is an error). Returns one normalized
-    dict per caption with resolved font path and defaults applied.
+    *start*/*end* (or *start*/*duration*) are seconds; *end* is clamped to
+    the probed input duration (a caption starting past the end is an error).
+    Returns one normalized dict per caption with resolved font path and
+    defaults applied.
     """
     if not isinstance(raw, list) or not raw:
         raise ToolError("captions must be a non-empty list of caption objects")
@@ -349,6 +437,18 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 f"{label}.effects is reserved for a future per-caption effect "
                 "release and is not supported yet; remove the field"
             )
+        if "preset" in item:
+            preset = item["preset"]
+            if not isinstance(preset, str) or preset not in _CAPTION_PRESETS:
+                raise ToolError(
+                    f"{label}.preset must be one of "
+                    f"{', '.join(sorted(_CAPTION_PRESETS))}, got {preset!r}"
+                )
+            # Preset values are base styling; explicit fields win.
+            item = {
+                **_CAPTION_PRESETS[preset],
+                **{key: value for key, value in item.items() if key != "preset"},
+            }
         unknown = set(item) - _CAPTION_KEYS
         if unknown:
             raise ToolError(
@@ -365,9 +465,45 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 f"{label}.text is too long ({len(text)} chars, max "
                 f"{_MAX_TEXT_CHARS})"
             )
+        text_transform = item.get("text_transform", "none")
+        if text_transform not in _TEXT_TRANSFORMS:
+            raise ToolError(
+                f"{label}.text_transform must be one of "
+                f"{', '.join(_TEXT_TRANSFORMS)}, got {text_transform!r}"
+            )
+        if text_transform == "upper":
+            text = text.upper()
+        elif text_transform == "lower":
+            text = text.lower()
+        elif text_transform == "title":
+            text = text.title()
+        if item.get("max_chars_per_line") is not None:
+            max_chars = _check_int(
+                item.get("max_chars_per_line"),
+                f"{label}.max_chars_per_line",
+                4,
+                500,
+            )
+            text = _wrap_text(text, max_chars)
 
         start = _check_time(item.get("start"), f"{label}.start")
-        end = _check_time(item.get("end"), f"{label}.end")
+        if "end" in item and "duration" in item:
+            raise ToolError(
+                f"{label} specify either 'end' or 'duration', not both"
+            )
+        if "end" in item:
+            end = _check_time(item.get("end"), f"{label}.end")
+        elif "duration" in item:
+            caption_duration = _check_time(
+                item.get("duration"), f"{label}.duration"
+            )
+            if caption_duration <= 0:
+                raise ToolError(
+                    f"{label}.duration must be > 0, got {caption_duration}"
+                )
+            end = start + caption_duration
+        else:
+            raise ToolError(f"{label} needs either 'end' or 'duration'")
         if start < 0:
             raise ToolError(f"{label}.start must be >= 0, got {start}")
         if start >= duration:
@@ -406,6 +542,10 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
             )
         size = _check_positive_int(item.get("size", 64), f"{label}.size", 1, 1000)
         color = _check_color(item.get("color", "white"), f"{label}.color")
+        opacity = _check_opacity(item.get("opacity", 1.0), f"{label}.opacity")
+        if opacity < 1.0:
+            # Bake the alpha into the color; named colors cannot carry one.
+            color = _apply_alpha(color, opacity, strict=True, label=f"{label}.color")
         outline_width = _check_positive_int(
             item.get("outline_width", 3), f"{label}.outline_width", 0, 20
         )
@@ -458,6 +598,42 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
         shadow_blur = _check_int(
             item.get("shadow_blur", 0), f"{label}.shadow_blur", 0, 20
         )
+        span = end - start
+
+        def _check_effect_time(raw_value: Any, field: str) -> float:
+            value = _check_time(raw_value, f"{label}.{field}")
+            if value < 0:
+                raise ToolError(f"{label}.{field} must be >= 0, got {value}")
+            if value > span:
+                raise ToolError(
+                    f"{label}.{field} ({value:g}) exceeds the caption "
+                    f"duration ({span:g}s)"
+                )
+            return value
+
+        fade_in = _check_effect_time(item.get("fade_in", 0.0), "fade_in")
+        fade_out = _check_effect_time(item.get("fade_out", 0.0), "fade_out")
+        slide_in = _check_effect_time(item.get("slide_in", 0.0), "slide_in")
+        slide_out = _check_effect_time(item.get("slide_out", 0.0), "slide_out")
+        slide_distance = _check_int(
+            item.get("slide_distance", 60), f"{label}.slide_distance", 1, 500
+        )
+        rotation_raw = item.get("rotation", 0.0)
+        if (
+            isinstance(rotation_raw, bool)
+            or not isinstance(rotation_raw, (int, float))
+            or not math.isfinite(float(rotation_raw))
+        ):
+            raise ToolError(
+                f"{label}.rotation must be a finite number of degrees, "
+                f"got {rotation_raw!r}"
+            )
+        rotation = float(rotation_raw)
+        if not -180 <= rotation <= 180:
+            raise ToolError(
+                f"{label}.rotation must be between -180 and 180 degrees, "
+                f"got {rotation}"
+            )
 
         parsed.append(
             {
@@ -484,6 +660,12 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 "shadow_x": shadow_x,
                 "shadow_y": shadow_y,
                 "shadow_blur": shadow_blur,
+                "fade_in": fade_in,
+                "fade_out": fade_out,
+                "slide_in": slide_in,
+                "slide_out": slide_out,
+                "slide_distance": slide_distance,
+                "rotation": rotation,
             }
         )
     return parsed
@@ -529,6 +711,67 @@ def _y_expression(align: str, margin_y: int = 0, offset_y: int = 0) -> str:
     return _shifted("h-text_h-h*0.06", offset_y - margin_y)
 
 
+def _fmt_number(value: float) -> str:
+    """Compact number formatting for filtergraph expressions (``0.3``, not ``0.30000000004``)."""
+    return f"{value:g}"
+
+
+def _alpha_expression(caption: dict[str, Any]) -> str | None:
+    """drawtext ``alpha`` expression for ``fade_in``/``fade_out``, or None.
+
+    Ramps 0->1 over ``fade_in`` seconds after ``start`` and 1->0 over
+    ``fade_out`` seconds before ``end`` (both evaluated per frame from ``t``);
+    when both are set the dimmer of the two ramps wins.
+    """
+    fade_in = caption.get("fade_in", 0.0)
+    fade_out = caption.get("fade_out", 0.0)
+    if not fade_in and not fade_out:
+        return None
+    start = caption["start"]
+    end = caption["end"]
+    up = down = None
+    if fade_in:
+        up = (
+            f"if(lt(t,{_fmt_number(start + fade_in)}),"
+            f"max(0,(t-{_fmt_number(start)})/{_fmt_number(fade_in)}),1)"
+        )
+    if fade_out:
+        down = (
+            f"if(gt(t,{_fmt_number(end - fade_out)}),"
+            f"max(0,({_fmt_number(end)}-t)/{_fmt_number(fade_out)}),1)"
+        )
+    if up and down:
+        return f"min({up},{down})"
+    return up or down
+
+
+def _slide_terms(caption: dict[str, Any]) -> str:
+    """Additive ``x`` expression terms for slide-in / slide-out, or "".
+
+    Slide-in starts ``slide_distance`` px to the left of the resting position
+    and eases into place over ``slide_in`` seconds; slide-out drifts the same
+    distance to the right over ``slide_out`` seconds before ``end``.
+    """
+    slide_in = caption.get("slide_in", 0.0)
+    slide_out = caption.get("slide_out", 0.0)
+    if not slide_in and not slide_out:
+        return ""
+    distance = caption.get("slide_distance", 60)
+    terms = ""
+    if slide_in:
+        terms += (
+            f"-{distance}+{distance}*max(0,min(1,"
+            f"(t-{_fmt_number(caption['start'])})/{_fmt_number(slide_in)}))"
+        )
+    if slide_out:
+        terms += (
+            f"+{distance}*max(0,min(1,"
+            f"(t-{_fmt_number(caption['end'] - slide_out)})/"
+            f"{_fmt_number(slide_out)}))"
+        )
+    return terms
+
+
 def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
     """Build one drawtext filter for *caption*.
 
@@ -537,7 +780,21 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
     halo is a wider, fainter copy of the shadow drawn underneath the main
     pass). The main pass carries the shadow itself, the outline, and the
     optional background box; shadow and box are independent and combine.
+    Both passes share the same position, fade and rotation so the shadow
+    tracks the text exactly.
     """
+    x_expression = _x_expression(
+        caption.get("halign", "center"),
+        caption.get("margin_x", 0),
+        caption.get("offset_x", 0),
+    ) + _slide_terms(caption)
+    y_expression = _y_expression(
+        caption.get("align", "bottom"),
+        caption.get("margin_y", 0),
+        caption.get("offset_y", 0),
+    )
+    alpha = _alpha_expression(caption)
+    rotation = caption.get("rotation", 0.0)
     if halo:
         # Expand the shadow offset away from the anchor in the shadow's
         # direction and fade the color, so the halo reads as a soft edge.
@@ -554,13 +811,17 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
             f"fontcolor={_quote(_apply_alpha(caption.get('shadow_color', 'black'), 0.25))}",
             "borderw=0",
             f"bordercolor={_quote(caption.get('shadow_color', 'black'))}",
-            f"x={_x_expression(caption.get('halign', 'center'), caption.get('margin_x', 0), caption.get('offset_x', 0))}",
-            f"y={_y_expression(caption.get('align', 'bottom'), caption.get('margin_y', 0), caption.get('offset_y', 0))}",
+            f"x={x_expression}",
+            f"y={y_expression}",
             f"enable='between(t,{caption['start']},{caption['end']})'",
             f"shadowcolor={_quote(caption.get('shadow_color', 'black'))}",
             f"shadowx={halo_x}",
             f"shadowy={halo_y}",
         ]
+        if alpha:
+            parts.append(f"alpha='{alpha}'")
+        if rotation:
+            parts.append(f"rotation={math.radians(rotation):g}")
         return "drawtext=" + ":".join(parts)
 
     parts = [
@@ -571,10 +832,14 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
         f"fontcolor={_quote(caption['color'])}",
         f"borderw={caption['outline_width']}",
         f"bordercolor={_quote(caption['outline_color'])}",
-        f"x={_x_expression(caption.get('halign', 'center'), caption.get('margin_x', 0), caption.get('offset_x', 0))}",
-        f"y={_y_expression(caption.get('align', 'bottom'), caption.get('margin_y', 0), caption.get('offset_y', 0))}",
+        f"x={x_expression}",
+        f"y={y_expression}",
         f"enable='between(t,{caption['start']},{caption['end']})'",
     ]
+    if alpha:
+        parts.append(f"alpha='{alpha}'")
+    if rotation:
+        parts.append(f"rotation={math.radians(rotation):g}")
     if caption.get("shadow", False):
         parts += [
             f"shadowcolor={_quote(caption.get('shadow_color', 'black'))}",
@@ -608,13 +873,18 @@ def register(server: MCPServer) -> None:
         description=(
             "Burn captions/subtitles into an input video with FFmpeg drawtext "
             "and render into output/. 'captions' is a list of caption objects, "
-            "each with required 'text' (non-empty string), 'start' and 'end' "
-            "(seconds; end is clamped to the input duration, start must be "
-            "before it). Optional per-caption fields: 'font' (installed font "
+            "each with required 'text' (non-empty string) and 'start' plus "
+            "either 'end' or 'duration' (seconds; end is clamped to the input "
+            "duration, start must be before it). Optional per-caption fields: "
+            "'preset' (subtitle/lower_third/karaoke/news/minimal; base styling "
+            "that explicit fields override), 'font' (installed font "
             "name like arial/georgia bold/impact, or a font file path), "
             "'size' (font height in px, 1-1000, default 64), 'color' (font "
             "color: #RRGGBB(AA), 0xRRGGBB(AA), or a named color; default "
-            "white), 'outline_width' (0-20, default 3), 'outline_color' "
+            "white), 'opacity' (text opacity 0-1, default 1; needs a hex/0x "
+            "'color'), 'text_transform' (none/upper/lower/title, default "
+            "none), 'max_chars_per_line' (word-wrap at this width, 4-500), "
+            "'outline_width' (0-20, default 3), 'outline_color' "
             "(default black), 'box_color' (optional background box behind the "
             "text), 'box_padding' (box padding in px, 0-100, default 12; "
             "only with a box), 'box_opacity' (0-1; makes the box "
@@ -628,8 +898,12 @@ def register(server: MCPServer) -> None:
             "default false) with 'shadow_color' (default black), "
             "'shadow_x'/'shadow_y' (-50..50, default 2) and 'shadow_blur' "
             "(0-20, default 0; approximated, drawtext shadows are "
-            "hard-edged). The 'effects' key is reserved for a future "
-            "release and is rejected today. The video is re-encoded "
+            "hard-edged), 'fade_in'/'fade_out' (seconds, 0 to the caption "
+            "duration, default 0), 'slide_in'/'slide_out' (seconds, default "
+            "0; horizontal, from the left in and to the right out) with "
+            "'slide_distance' (px, 1-500, default 60), and 'rotation' "
+            "(degrees, -180..180, default 0). The 'effects' key is reserved "
+            "for a future release and is rejected today. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is preserved. "
             "Inputs must live under input/footage/ or input/resources/"
             "<category>/, or output/ (earlier renders chain in). Output is "
@@ -654,9 +928,15 @@ def register(server: MCPServer) -> None:
                 "caption timing needs a probed duration"
             )
         parsed = _parse_captions(captions, duration)
+
+        def _raw_end(raw: dict[str, Any]) -> float:
+            # ``end`` may have been expressed as ``start`` + ``duration``.
+            if "end" in raw:
+                return float(raw["end"])
+            return float(raw["start"]) + float(raw["duration"])
+
         clamped = any(
-            caption["end"] < float(raw["end"])
-            for caption, raw in zip(parsed, captions)
+            caption["end"] < _raw_end(raw) for caption, raw in zip(parsed, captions)
         )
 
         out_path = _resolve_output(output_name, default=_default_name(resolved))
