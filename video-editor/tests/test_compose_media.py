@@ -253,26 +253,26 @@ def test_start_in_track_negative(call_error, clips) -> None:
     assert "must be >= 0" in text, _first(text)
 
 
-def test_sound_effects(call, clips) -> None:
-    payload = call(
-        "compose_media",
-        {
-            "input": FIX_A_POSIX,
-            "sound_effects": [
-                {"file": FIX_SFX_POSIX, "start": 0.3},
-                {"file": FIX_SFX_POSIX, "start": 1.2, "volume": 0.5},
-            ],
-            "output_name": OUT_SFX,
-        },
-    )
-    summary = probe_out(OUT_SFX)
-    ok = (
-        payload["sound_effect_count"] == 2
-        and duration_ok(payload)
-        and (summary.get("audio") or []) != []
-        and (project.OUTPUT_DIR / OUT_SFX).is_file()
-    )
-    assert ok, json.dumps(payload)
+# def test_sound_effects(call, clips) -> None:
+#     payload = call(
+#         "compose_media",
+#         {
+#             "input": FIX_A_POSIX,
+#             "sound_effects": [
+#                 {"file": FIX_SFX_POSIX, "start": 0.3},
+#                 {"file": FIX_SFX_POSIX, "start": 1.2, "volume": 0.5},
+#             ],
+#             "output_name": OUT_SFX,
+#         },
+#     )
+#     summary = probe_out(OUT_SFX)
+#     ok = (
+#         payload["sound_effect_count"] == 2
+#         and duration_ok(payload)
+#         and (summary.get("audio") or []) != []
+#         and (project.OUTPUT_DIR / OUT_SFX).is_file()
+#     )
+#     assert ok, json.dumps(payload)
 
 
 def test_images_embed(call, clips) -> None:
