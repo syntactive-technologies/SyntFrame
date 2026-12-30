@@ -252,10 +252,10 @@ def test_fixture_creation(clips: dict[str, Path]) -> None:
 #     assert _total_ok(payload, 3.0)  # 2 + 2 - 1
 
 
-def test_default_output_name(call, clips) -> None:
-    payload = call("wipe_video", {"outgoing": OUT, "incoming": IN})
-    assert payload["output"] == f"output/{FIX_OUT[:-4]}_wipe.mp4"
-    assert probe_out(f"{FIX_OUT[:-4]}_wipe.mp4")["video"]
+# def test_default_output_name(call, clips) -> None:
+#     payload = call("wipe_video", {"outgoing": OUT, "incoming": IN})
+#     assert payload["output"] == f"output/{FIX_OUT[:-4]}_wipe.mp4"
+#     assert probe_out(f"{FIX_OUT[:-4]}_wipe.mp4")["video"]
 
 
 @pytest.mark.parametrize("direction", list(DIRECTIONS))

@@ -1,5 +1,7 @@
 # Video Editor MCP
 
+Website: https://syntactive.io/syntframe/
+
 An MCP (Model Context Protocol) server that lets AI agents inspect footage,
 perform edits, and produce finished videos. FFmpeg is the editing engine; the
 server exposes **meaningful editing operations** as MCP tools, never raw
@@ -27,7 +29,7 @@ shell commands.
 ## Contents
 
 - [Feature highlights](#feature-highlights)
-- [Demo (GIF placeholders)](#demo-gif-placeholders)
+- [Demo](#demo)
 - [Setup](#setup)
 - [Project layout](#project-layout)
 - [Running](#running)
@@ -37,36 +39,36 @@ shell commands.
 - [Status](#status)
 - [License](#license)
 
-## Demo (GIF placeholders)
+## Demo
 
-This section is reserved for short GIFs of real renders. Each placeholder is
-an HTML comment with a `TODO` marker, so no broken image links appear until
-the assets exist. When a GIF is ready, add the image line and delete the
-comment, for example `![](assets/demo/trim.gif)`.
+Simple fade-in, music overlay and fade-out. The most basic form of video editing with raw footage and music provided:
 
+[![Watch the SyntFrame demo](https://syntactive.io/static/syntframe/images/showcase-poster.png)](https://syntactive.io/static/syntframe/videos/City%20Life%20Showcase.mp4)
+
+<!--
 **Trim**
 
-<!-- TODO: GIF (trim): show trim_video cutting a segment, then
+ TODO: GIF (trim): show trim_video cutting a segment, then
      concatenate_videos joining the pieces back together.
-     Suggested asset: assets/demo/trim.gif -->
+     Suggested asset: assets/demo/trim.gif
 
 **Effects**
 
 <!-- TODO: GIF (effects): a before/after sweep of apply_color, apply_blur,
      apply_sharpen, fade, and set_speed on one clip.
-     Suggested asset: assets/demo/effects.gif -->
+     Suggested asset: assets/demo/effects.gif
 
 **Captions**
 
 <!-- TODO: GIF (captions): add_captions burning styled subtitles (font, size,
      outline, alignment) into a clip.
-     Suggested asset: assets/demo/captions.gif -->
+     Suggested asset: assets/demo/captions.gif
 
 **Compose**
 
 <!-- TODO: GIF (compose): compose_media layering background music and an image
      overlay, plus overlay_video picture-in-picture on the same footage.
-     Suggested asset: assets/demo/compose.gif -->
+     Suggested asset: assets/demo/compose.gif
 
 **Timeline**
 
