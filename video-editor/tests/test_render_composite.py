@@ -311,8 +311,8 @@ def _mean_luma_at(video_path: Path, seconds: float) -> float:
 
     Mirrors ``test_effects._edge_energy``: ``signalstats`` + a relative
     ``metadata=print`` file (absolute Windows paths carry a drive colon
-    that av_dict_parse_string splits on). A black canvas measures 0;
-    ``testsrc`` measures well above 20.
+    that av_dict_parse_string splits on). A black canvas in limited-range
+    ``yuv420p`` measures 16.0 (not 0); ``testsrc`` measures well above 20.
     """
     meta_name = f".tmp_luma_{os.getpid()}_{int(round(seconds * 10))}.txt"
     try:
@@ -349,7 +349,7 @@ def test_render_gap_lead_in_black_then_clip_shows(clips) -> None:
     assert out_path.is_file(), f"expected gap render {OUT_GAP!r} to exist"
     lead_in = _mean_luma_at(out_path, 0.5)
     clip_window = _mean_luma_at(out_path, 2.0)
-    assert lead_in < 2.0, f"lead-in should be black canvas, YAVG={lead_in}"
+    assert lead_in < 20.0, f"lead-in should be black canvas, YAVG={lead_in}"
     assert clip_window > 20.0, f"clip should be visible at 2.0s, YAVG={clip_window}"
 
 

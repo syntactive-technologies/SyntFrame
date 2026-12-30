@@ -43,8 +43,11 @@ FIXTURE_B_POSIX = f"input/footage/{FIXTURE_B}"
 FIXTURE_C_POSIX = f"input/footage/{FIXTURE_C}"
 FIXTURE_D_POSIX = f"input/footage/{FIXTURE_D}"
 
-# The renders produced by the lifecycle; verified to survive project
-# deletion (renders are kept when a project document is removed).
+# The renders produced from ___tl_proj by the lifecycle, before its
+# deletion; verified to survive project deletion (renders are kept when
+# a project document is removed). The geometry builds below are produced
+# from the separate ___tl_geom project and run *after*
+# test_delete_project_keeps_renders, so they are not part of this check.
 OUT_BUILD_DEFAULT = "___tl_proj_timeline.mp4"   # clip_1 + clip_4 (copy)
 OUT_BUILD_MIXED = "___tl_mixed.mp4"             # clip_1 + clip_2 (re-encode)
 OUT_BUILD_SILENT = "___tl_silent.mp4"           # clip_1 + clip_3 (re-encode)
@@ -55,7 +58,6 @@ OUT_BUILD_GEOMETRY_MAX = "___tl_geom_max.mp4"   # clip_1 + clip_2, geometry="max
 PRODUCED_OUTPUTS = [
     OUT_BUILD_DEFAULT, OUT_BUILD_MIXED, OUT_BUILD_SILENT,
     OUT_BUILD_TRIMMED, OUT_BUILD_TRIM_SILENT,
-    OUT_BUILD_GEOMETRY_FIT, OUT_BUILD_GEOMETRY_MAX,
 ]
 
 

@@ -56,4 +56,4 @@ jobs:
       - name: Run pytest
         shell: pwsh
         working-directory: video-editor
-        run: python -m pytest -v
+        run: python -m pytest -v --timeout=60 --timeout-method=thread
