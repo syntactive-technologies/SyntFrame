@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 49 tools are **implemented** and registered by `create_server()`
+All 50 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -10,8 +10,8 @@ All 49 tools are **implemented** and registered by `create_server()`
 `normalize_loudness`, `add_echo`, `apply_film_grain`, `apply_tint`,
 `apply_gamma`, `apply_pixelate`, `reverse_video`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
-(M4 output), `add_captions` (captions), `compose_media`, `overlay_video`
-(composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
+(M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
+`wipe_video` (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -774,6 +774,47 @@ could not be probed; unknown `position` or `audio_mode`; both `width` and
 background's duration; `duration` <= 0 or ending after the background's
 duration; `audio_mode` `overlay` on an overlay without an audio stream; output
 name invalid or already exists; FFmpeg failure.
+
+### `wipe_video`
+
+Join two videos with a straight, moving wipe boundary in a single FFmpeg
+render — the before/after reveal. The outgoing clip plays alone until
+`duration` seconds before its end; during that window the incoming clip
+progressively replaces it behind a boundary that moves across the frame; the
+incoming clip then plays alone to its end. Output duration is
+`outgoing + incoming - duration`, so `duration` must be `> 0` and no longer
+than the shorter input. Implemented with FFmpeg's `xfade` filter
+(`wiperight`/`wipeleft`/`wipedown`/`wipeup`); both clips are first normalised
+onto the outgoing clip's resolution and frame rate (aspect preserved, centred
+on a black pad), so the inputs may differ in size and frame rate. The wipe
+edge is a hard edge — `xfade` has no boundary-line option, so no coloured
+boundary line is drawn. This is a standalone two-input tool: the timeline /
+compositor has no transition concept yet, so a wipe cannot be inserted into
+`render_composite` projects.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `outgoing` | string | *(required)* | The clip being replaced (visible at the start). Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and have a video stream. |
+| `incoming` | string | *(required)* | The clip revealed by the wipe (fills the frame at the end). Same input rules as `outgoing`. |
+| `duration` | number | `1.0` | Transition length in seconds; must be `> 0` and `<= min(outgoing duration, incoming duration)`. |
+| `direction` | string | `left_to_right` | Boundary travel direction: `left_to_right`, `right_to_left`, `top_to_bottom`, or `bottom_to_top`. |
+| `audio_mode` | string | `mix` | `mix` crossfades the two tracks (outgoing fades out, incoming fades in from the transition start); `outgoing` keeps only the outgoing track; `incoming` keeps only the incoming track (requires an audio stream); `none` drops audio. |
+| `output_name` | string | `<outgoing stem>_wipe.mp4` | Optional; bare filename in `output/` (D-015). |
+
+Behavior: inputs are only ever read (D-004); refuses to overwrite (D-003).
+
+**Returns:** the shared render result (see Conventions) plus `outgoing`
+(project-relative), `incoming`, `direction`, `duration` (the transition
+length), `transition_start` (seconds into the outgoing clip where the wipe
+begins), `audio_mode`, `width`, `height`, and `fps` (the outgoing clip's
+geometry, which the output is normalised to).
+
+**Errors:** input without a video stream (for either role); duration of either
+input could not be probed; unknown `direction` or `audio_mode`; `duration`
+not a number, `<= 0`, or longer than the shorter input; outgoing resolution
+or frame rate could not be probed; `audio_mode` `outgoing` on an outgoing clip
+without an audio stream, or `incoming` on an incoming clip without one;
+output name invalid or already exists; FFmpeg failure.
 
 ---
 

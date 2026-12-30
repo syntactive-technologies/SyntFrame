@@ -77,6 +77,7 @@ src/video_editor/
     ├── captions.py    # add_captions (drawtext burn-in)
     ├── compose_media.py # compose_media (music / SFX / image overlays)
     ├── overlay_video.py # overlay_video (video-on-video PiP, D-024)
+    ├── wipe_video.py  # wipe_video (before/after wipe transition, xfade)
     ├── analysis.py    # analyze_audio
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)

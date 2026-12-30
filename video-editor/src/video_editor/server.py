@@ -29,6 +29,7 @@ from .tools import (
     overlay_video,
     registry,
     timeline,
+    wipe_video,
 )
 
 log = logging.getLogger("video_editor")
@@ -59,6 +60,9 @@ SERVER_INSTRUCTIONS = (
     "Overlay a second video on top of footage with overlay_video (picture-in-picture "
     "corner or center placement, pixel width or proportional scale, entry time and "
     "duration, and background/mix/overlay/none audio handling). "
+    "Join two videos with a moving wipe boundary with wipe_video (before/after "
+    "reveal: left_to_right, right_to_left, top_to_bottom, or bottom_to_top, "
+    "configurable duration, mix/outgoing/incoming/none audio handling). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
     "and loudness profile of any input's audio track) to plan cuts to the beat. "
     "Track provenance with the asset registry: register_asset links a file to "
@@ -100,6 +104,7 @@ def create_server() -> MCPServer:
     captions.register(server)
     compose_media.register(server)
     overlay_video.register(server)
+    wipe_video.register(server)
     analysis.register(server)
     registry.register(server)
     timeline.register(server)
