@@ -1,6 +1,6 @@
-"""Editing tools (M4): trim_video, concatenate_videos.
+"""Editing tools (M4): trim_video, concatenate_videos, extract_audio.
 
-Both tools render into ``output/`` only and never overwrite an existing file
+These tools render into ``output/`` only and never overwrite an existing file
 (DECISIONS.md D-003); inputs resolve through ``project.resolve_chain_input``
 (D-005, D-020: inputs may be footage, resources, or earlier renders under
 ``output/``). Every FFmpeg call goes through ``media.ffmpeg`` (D-001) and
@@ -9,6 +9,9 @@ anticipated failures surface as ``ToolError`` with actionable messages
 
 Render strategy (see DECISIONS.md D-013):
 
+* ``extract_audio`` drops the video stream (``-vn``) and keeps only the first
+  audio stream, stream-copying it when its codec already matches the
+  container implied by the output filename and re-encoding otherwise;
 * ``trim_video`` always re-encodes (libx264 + aac) so the cut is frame
   accurate at the requested ``start``/``end``;
 * ``concatenate_videos`` joins through ``common.run_concat`` — the same
@@ -148,6 +151,96 @@ def register(server: MCPServer) -> None:
         return result
 
 
+    @server.tool(
+        name="extract_audio",
+        title="Extract audio",
+        description=(
+            "Pull the first audio stream out of an input video (or audio "
+            "file) into output/, dropping the video stream. The output "
+            "format follows the filename extension: .mp3 (default), .m4a, "
+            ".mp4, .aac, .wav, .flac, .opus, or .ogg. The stream is "
+            "stream-copied when its codec already matches the requested "
+            "container, and re-encoded otherwise (MP3 q2, AAC 192k, "
+            "PCM s16le, FLAC, or Opus 192k). Inputs must live under "
+            "input/footage/ or input/resources/<category>/, or output/ "
+            "(earlier renders chain in). Output is a bare filename inside "
+            "output/ (default: <input stem>_audio.mp3) and is never "
+            "overwritten."
+        ),
+    )
+    def extract_audio(
+        input: str,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        summary = _probe_summary(resolved)
+        if not summary["audio"]:
+            raise ToolError(
+                f"{_rel(resolved)} has no audio stream to extract"
+            )
+        ext = (
+            Path(output_name).suffix.lower() if output_name else ".mp3"
+        )
+        spec = _AUDIO_EXTENSIONS.get(ext)
+        if spec is None:
+            raise ToolError(
+                f"unsupported audio extension {ext!r}; supported: "
+                f"{', '.join(sorted(_AUDIO_EXTENSIONS))}"
+            )
+
+        out_path = _resolve_output(
+            output_name, default=_default_extract_name(resolved, ext)
+        )
+        source_codec = summary["audio"][0].get("codec")
+        method = "copy" if source_codec == spec["codec"] else "re-encode"
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vn", "-map", "0:a:0",
+        ]
+        if method == "copy":
+            argv += ["-c:a", "copy"]
+        else:
+            argv += list(spec["encoders"])
+        if ext in (".m4a", ".mp4"):
+            argv += _FASTSTART
+        argv.append(str(out_path))
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="extract_audio")
+        result["method"] = method
+        result["audio_codec"] = spec["codec"]
+        return result
+
+
+# Output extension -> (ffmpeg encoder args, source codec that can be copied).
+_AUDIO_EXTENSIONS: dict[str, dict[str, Any]] = {
+    ".mp3": {
+        "encoders": ["-c:a", "libmp3lame", "-q:a", "2"], "codec": "mp3",
+    },
+    ".m4a": {
+        "encoders": ["-c:a", "aac", "-b:a", "192k"], "codec": "aac",
+    },
+    ".mp4": {
+        "encoders": ["-c:a", "aac", "-b:a", "192k"], "codec": "aac",
+    },
+    ".aac": {
+        "encoders": ["-c:a", "aac", "-b:a", "192k"], "codec": "aac",
+    },
+    ".wav": {
+        "encoders": ["-c:a", "pcm_s16le"], "codec": "pcm_s16le",
+    },
+    ".flac": {
+        "encoders": ["-c:a", "flac"], "codec": "flac",
+    },
+    ".opus": {
+        "encoders": ["-c:a", "libopus", "-b:a", "192k"], "codec": "opus",
+    },
+    ".ogg": {
+        "encoders": ["-c:a", "libopus", "-b:a", "192k"], "codec": "opus",
+    },
+}
+
+
 # ---------------------------------------------------------------------------
 # default output names (tool-specific)
 # ---------------------------------------------------------------------------
@@ -159,3 +252,7 @@ def _default_trim_name(resolved: Path) -> str:
 
 def _default_concat_name(first: Path) -> str:
     return f"{first.stem}_concat.mp4"
+
+
+def _default_extract_name(resolved: Path, ext: str) -> str:
+    return f"{resolved.stem}_audio{ext}"

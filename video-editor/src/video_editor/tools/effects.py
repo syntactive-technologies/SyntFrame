@@ -2,7 +2,8 @@
 set_volume, fade, scale_video, crop_video, apply_blur, apply_sharpen,
 set_speed, rotate_video, flip_video, letterbox_video, apply_vignette,
 apply_color_temperature, normalize_loudness, add_echo, apply_film_grain,
-apply_tint, apply_gamma, apply_pixelate, reverse_video, combine_effects.
+apply_tint, apply_gamma, apply_pixelate, reverse_video, blur_region,
+apply_hue, deinterlace, combine_effects.
 
 Every tool renders into ``output/`` only and never overwrites an existing file
 (DECISIONS.md D-003); inputs resolve through ``project.resolve_chain_input``
@@ -36,6 +37,13 @@ Render strategy (see DECISIONS.md D-013):
  * ``crop_video`` (``crop`` filter plus an optional ``scale`` rescale) joins
    the re-encoding family; the crop box is validated against the probed frame
    size before rendering;
+ * ``blur_region`` crops a fixed rectangle, blurs (``gblur``) or pixelates
+   (``scale`` down and back up) just that region, and overlays it back onto
+   the untouched frame; the region box is validated against the probed frame
+   size before rendering;
+ * ``apply_hue`` (``hue`` filter) and ``deinterlace`` (``yadif`` filter)
+   join the re-encoding family (``hue`` like ``apply_blur`` without probing,
+   ``yadif`` after requiring a video stream);
  * ``set_volume`` stream-copies the video (``-c:v copy``) and re-encodes only
    the audio (``volume`` filter + AAC), so a volume change never degrades the
    picture;
@@ -136,7 +144,7 @@ _EFFECT_TYPES: tuple[str, ...] = (
     "color", "fade", "scale", "volume", "blur", "sharpen",
     "speed", "rotate", "flip", "letterbox", "vignette",
     "colortemperature", "loudnorm", "echo", "grain", "tint", "gamma",
-    "pixelate", "reverse",
+    "pixelate", "reverse", "hue", "deinterlace",
 )
 
 # Aliased spec types: alternative spellings that map onto a canonical
@@ -145,6 +153,30 @@ _EFFECT_TYPES: tuple[str, ...] = (
 # alias for the canonical ``colortemperature`` spec type).
 _EFFECT_ALIASES: dict[str, str] = {
     "color_temperature": "colortemperature",
+}
+
+# Named combine_effects presets: pure-data effect lists expanded (in order)
+# before validation, ahead of any explicit ``effects`` entries, so explicit
+# effects append after the preset base. Each preset is built only from the
+# effect types above, so a preset is just shorthand for an explicit list.
+_COMBINE_PRESETS: dict[str, list[dict[str, Any]]] = {
+    "cinematic": [
+        {"type": "colortemperature", "temperature": 5600},
+        {"type": "color", "contrast": 1.15, "saturation": 0.9},
+        {"type": "vignette"},
+    ],
+    "social": [
+        {"type": "color", "brightness": 0.05, "contrast": 1.1, "saturation": 1.2},
+        {"type": "sharpen", "amount": 1.5},
+    ],
+    "vhs": [
+        {"type": "color", "saturation": 0.85, "contrast": 1.1},
+        {"type": "hue", "saturation": 0.9},
+        {"type": "grain", "strength": 20},
+    ],
+    "bw": [
+        {"type": "color", "saturation": 0.0},
+    ],
 }
 
 
@@ -614,6 +646,40 @@ def _build_pixelate_filter(
         f"scale={int(stream['width'])}:{int(stream['height'])}:"
         f"flags=neighbor"
     )
+
+
+# hue filter ranges (FFmpeg docs): angle in degrees, -360..360; saturation
+# and brightness are -1..1 multipliers/offsets around neutral (1 and 0).
+_HUE_ANGLE_MIN = -360.0
+_HUE_ANGLE_MAX = 360.0
+_HUE_SCALE_MIN = -1.0
+_HUE_SCALE_MAX = 1.0
+
+
+def _check_hue_value(name: str, value: Any, lo: float, hi: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{name} must be a number, got {value!r}") from None
+    _check_finite(name, number)
+    if not lo <= number <= hi:
+        raise ToolError(f"{name} must be between {lo} and {hi}, got {value!r}")
+    return number
+
+
+def _build_hue_filter(spec: dict[str, Any]) -> str:
+    angle = _check_hue_value(
+        "hue.hue", spec.get("hue", 0.0), _HUE_ANGLE_MIN, _HUE_ANGLE_MAX
+    )
+    saturation = _check_hue_value(
+        "hue.saturation", spec.get("saturation", 1.0),
+        _HUE_SCALE_MIN, _HUE_SCALE_MAX,
+    )
+    brightness = _check_hue_value(
+        "hue.brightness", spec.get("brightness", 0.0),
+        _HUE_SCALE_MIN, _HUE_SCALE_MAX,
+    )
+    return f"hue=h={angle:g}:s={saturation:g}:b={brightness:g}"
 
 
 def register(server: MCPServer) -> None:
@@ -1763,6 +1829,206 @@ def register(server: MCPServer) -> None:
         return result
 
     @server.tool(
+        name="blur_region",
+        title="Blur region",
+        description=(
+            "Blur or pixelate a fixed rectangular region of an input video "
+            "and render into output/. The region is cropped, blurred "
+            "(FFmpeg gblur) or pixelated (scale down and back up), then "
+            "overlaid back onto the untouched frame — everything outside "
+            "the rectangle is left as-is. The rectangle (x, y, width, "
+            "height in pixels) must fit inside the source frame; there is "
+            "no automatic detection or tracking. mode 'blur' takes 'sigma' "
+            "(> 0, <= 100, default 5); mode 'pixelate' takes 'factor' "
+            "(integer 2-64, default 16). The video is re-encoded "
+            "(libx264 CRF 18 + AAC 192k) and any audio stream is "
+            "preserved. Inputs must live under input/footage/ or "
+            "input/resources/<category>/, or output/ (earlier renders chain "
+            "in). Output is a bare filename inside output/ (default: "
+            "<input stem>_region_blurred.mp4 or "
+            "<input stem>_region_pixelated.mp4) and is never overwritten."
+        ),
+    )
+    def blur_region(
+        input: str,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        mode: str = "blur",
+        sigma: float | None = None,
+        factor: int | None = None,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        crop_x = _as_offset("x", x)
+        crop_y = _as_offset("y", y)
+        crop_width = _as_dimension("width", width)
+        crop_height = _as_dimension("height", height)
+        mode_key = str(mode).strip().lower()
+        if mode_key not in ("blur", "pixelate"):
+            raise ToolError(
+                f"mode must be 'blur' or 'pixelate', got {mode!r}"
+            )
+        if mode_key == "blur":
+            strength = (
+                5.0 if sigma is None else _check_blur_sigma("sigma", sigma)
+            )
+            region_filter = f"gblur=sigma={strength}"
+            default_suffix = "region_blurred"
+        else:
+            factor_value = (
+                16 if factor is None
+                else _check_pixelate_factor("factor", factor)
+            )
+            down_width = max(2, crop_width // factor_value)
+            down_height = max(2, crop_height // factor_value)
+            region_filter = (
+                f"scale={down_width}:{down_height}:flags=neighbor,"
+                f"scale={crop_width}:{crop_height}:flags=neighbor"
+            )
+            default_suffix = "region_pixelated"
+
+        summary = _probe_summary(resolved)
+        if not summary["video"]:
+            raise ToolError(
+                f"{_rel(resolved)} has no video stream to blur"
+            )
+        stream = summary["video"][0]
+        if crop_x + crop_width > int(stream["width"]):
+            raise ToolError(
+                f"region x+width ({crop_x + crop_width}) exceeds the source "
+                f"width {stream['width']}"
+            )
+        if crop_y + crop_height > int(stream["height"]):
+            raise ToolError(
+                f"region y+height ({crop_y + crop_height}) exceeds the source "
+                f"height {stream['height']}"
+            )
+
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, default_suffix)
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-filter_complex",
+            f"[0:v]crop={crop_width}:{crop_height}:{crop_x}:{crop_y},"
+            f"{region_filter}[region];"
+            f"[0:v][region]overlay={crop_x}:{crop_y}[out]",
+            "-map", "[out]", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="blur_region")
+        result["region"] = {
+            "x": crop_x, "y": crop_y,
+            "width": crop_width, "height": crop_height,
+            "mode": mode_key,
+        }
+        if mode_key == "blur":
+            result["sigma"] = strength
+        else:
+            result["factor"] = factor_value
+        return result
+
+    @server.tool(
+        name="apply_hue",
+        title="Apply hue shift",
+        description=(
+            "Shift the hue, saturation, and brightness of an input video "
+            "(FFmpeg hue) and render into output/. 'hue' is the angle in "
+            "degrees (-360 to 360, default 0); 'saturation' and "
+            "'brightness' are -1 to 1 (defaults 1 and 0, neutral). The "
+            "video is re-encoded (libx264 CRF 18 + AAC 192k) and any "
+            "audio stream is preserved. Inputs must live under "
+            "input/footage/ or input/resources/<category>/, or output/ "
+            "(earlier renders chain in). Output is a bare filename inside "
+            "output/ (default: <input stem>_hue.mp4) and is never "
+            "overwritten."
+        ),
+    )
+    def apply_hue(
+        input: str,
+        hue: float = 0.0,
+        saturation: float = 1.0,
+        brightness: float = 0.0,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        spec = {
+            "hue": _check_hue_value(
+                "hue", hue, _HUE_ANGLE_MIN, _HUE_ANGLE_MAX
+            ),
+            "saturation": _check_hue_value(
+                "saturation", saturation, _HUE_SCALE_MIN, _HUE_SCALE_MAX
+            ),
+            "brightness": _check_hue_value(
+                "brightness", brightness, _HUE_SCALE_MIN, _HUE_SCALE_MAX
+            ),
+        }
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "hue")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", _build_hue_filter(spec),
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        result = _render_result(resolved, out_path, tool="apply_hue")
+        result["hue"] = spec["hue"]
+        result["saturation"] = spec["saturation"]
+        result["brightness"] = spec["brightness"]
+        return result
+
+    @server.tool(
+        name="deinterlace",
+        title="Deinterlace video",
+        description=(
+            "Deinterlace an input video (FFmpeg yadif, default "
+            "send_frame mode) and render into output/. No parameters: "
+            "yadif picks field parity automatically and deinterlaces "
+            "every frame. The video is re-encoded (libx264 CRF 18 + AAC "
+            "192k) and any audio stream is preserved. Inputs must live "
+            "under input/footage/ or input/resources/<category>/, or "
+            "output/ (earlier renders chain in). Output is a bare "
+            "filename inside output/ (default: <input stem>_deinterlaced.mp4) "
+            "and is never overwritten."
+        ),
+    )
+    def deinterlace(
+        input: str,
+        output_name: str | None = None,
+    ) -> dict[str, Any]:
+        resolved = _resolve_input(input)
+        summary = _probe_summary(resolved)
+        if not summary["video"]:
+            raise ToolError(
+                f"{_rel(resolved)} has no video stream to deinterlace"
+            )
+        out_path = _resolve_output(
+            output_name, default=_default_name(resolved, "deinterlaced")
+        )
+        argv = [
+            "-hide_banner", "-loglevel", "error", "-n",
+            "-i", str(resolved),
+            "-vf", "yadif",
+            "-map", "0:v:0", "-map", "0:a:0?",
+            *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
+            *_AUDIO_ARGS, *_FASTSTART,
+            str(out_path),
+        ]
+        _run_ffmpeg_or_raise(argv)
+        return _render_result(resolved, out_path, tool="deinterlace")
+
+    @server.tool(
         name="reverse_video",
         title="Reverse video",
         description=(
@@ -1836,8 +2102,14 @@ def register(server: MCPServer) -> None:
             "gamma (gamma 0.1-9.99, optional red/green/blue overrides, "
             "default 1); "
             "pixelate (factor 2-64, default 16); "
+            "hue (hue angle in degrees -360 to 360, default 0; saturation "
+            "and brightness -1 to 1, defaults 1 and 0); "
+            "deinterlace (no parameters; yadif, default send_frame mode); "
             "reverse (no parameters; also reverses the audio when "
-            "present). The result is "
+            "present). An optional 'preset' ('cinematic', 'social', 'vhs', "
+            "or 'bw') expands to a base effect list that is applied first, "
+            "with any explicit 'effects' appended after it; 'effects' may "
+            "be omitted (or empty) when a preset is given. The result is "
             "re-encoded once (libx264 CRF 18 + AAC 192k) with any audio "
             "preserved. Inputs must live under input/footage/ or "
             "input/resources/<category>/, or output/ (earlier renders chain in). "
@@ -1847,14 +2119,32 @@ def register(server: MCPServer) -> None:
     )
     def combine_effects(
         input: str,
-        effects: list[dict[str, Any]],
+        effects: list[dict[str, Any]] | None = None,
         output_name: str | None = None,
+        preset: str | None = None,
     ) -> dict[str, Any]:
         resolved = _resolve_input(input)
+        if effects is None:
+            effects = []
         if not isinstance(effects, list):
             raise ToolError("effects must be a list of effect objects")
-        if not effects:
-            raise ToolError("effects must contain at least one effect object")
+        expanded: list[dict[str, Any]] = []
+        preset_key: str | None = None
+        if preset is not None:
+            preset_key = str(preset).strip().lower()
+            if preset_key not in _COMBINE_PRESETS:
+                raise ToolError(
+                    f"unknown preset {preset!r}; available presets: "
+                    f"{', '.join(sorted(_COMBINE_PRESETS))}"
+                )
+            expanded.extend(dict(spec) for spec in _COMBINE_PRESETS[preset_key])
+        expanded.extend(effects)
+        if not expanded:
+            raise ToolError(
+                "effects must contain at least one effect object "
+                "(or pass a 'preset')"
+            )
+        effects = expanded
 
         summary = _probe_summary(resolved)
         has_audio = bool(summary["audio"])
@@ -1981,6 +2271,10 @@ def register(server: MCPServer) -> None:
                 video_filters.append(
                     _build_pixelate_filter(spec, summary)
                 )
+            elif kind == "hue":
+                video_filters.append(_build_hue_filter(spec))
+            elif kind == "deinterlace":
+                video_filters.append("yadif")
             elif kind == "reverse":
                 video_filters.append("reverse")
                 if has_audio:
@@ -2012,4 +2306,6 @@ def register(server: MCPServer) -> None:
         _run_ffmpeg_or_raise(argv)
         result = _render_result(resolved, out_path, tool="combine_effects")
         result["effects_applied"] = applied
+        if preset_key is not None:
+            result["preset"] = preset_key
         return result

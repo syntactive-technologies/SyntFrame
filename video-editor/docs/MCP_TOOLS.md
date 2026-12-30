@@ -138,6 +138,28 @@ lists the resolved input paths in join order, and `input` is the first input.
 **Errors:** fewer than 2 inputs; any input missing/not media; an input without
 exactly one video stream; output name invalid or already exists; FFmpeg failure.
 
+### `extract_audio`
+
+Pull the first audio stream out of an input (video or audio) into `output/`,
+dropping the video stream. The output format follows the filename extension.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain an audio stream. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_audio.mp3` (D-015). The extension selects the container/encoder: `.mp3` (MP3 q2), `.m4a`/`.mp4`/`.aac` (AAC 192k), `.wav` (PCM s16le), `.flac` (FLAC), `.opus`/`.ogg` (Opus 192k). |
+
+Behavior: `-vn -map 0:a:0`. The stream is stream-copied when its codec already
+matches the requested container (aac → `.m4a`/`.mp4`/`.aac`, mp3 → `.mp3`,
+pcm_s16le → `.wav`, flac → `.flac`, opus → `.opus`/`.ogg`), and re-encoded
+otherwise. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `method` —
+`"copy"` or `"re-encode"` — and `audio_codec`, the codec of the rendered
+audio stream.
+
+**Errors:** input missing/not media; no audio stream; unsupported extension;
+output name invalid or already exists; FFmpeg failure.
+
 ---
 
 ## Effects
@@ -607,6 +629,75 @@ buffers the whole clip in memory, so keep inputs modest. Refuses to overwrite.
 **Errors:** no video stream; output name invalid or already exists; FFmpeg
 failure.
 
+### `blur_region`
+
+Blur or pixelate one fixed rectangle of the frame and composite it back onto
+the untouched frame.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain a video stream. |
+| `x` | integer | Left edge of the region in pixels, `>= 0`. |
+| `y` | integer | Top edge of the region in pixels, `>= 0`. |
+| `width` | integer | Region width in pixels, `>= 2`; must fit inside the source frame. |
+| `height` | integer | Region height in pixels, `>= 2`; must fit inside the source frame. |
+| `mode` | string | `blur` (default) or `pixelate`. |
+| `sigma` | number | Blur strength in pixels, `> 0`, `<= 100` (default `5`); used when `mode` is `blur`. |
+| `factor` | integer | Pixel block size in pixels, `2`–`64` (default `16`); used when `mode` is `pixelate`. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_region_blurred.mp4` (blur) or `<input stem>_region_pixelated.mp4` (pixelate) (D-015). |
+
+Behavior: the region is cropped, blurred (`gblur`) or pixelated (two-stage
+neighbor `scale`, intermediate size clamped to at least 2 px), and overlaid at
+the same coordinates in a single re-encode (libx264 CRF 18 + AAC 192k); audio
+preserved. The region must lie fully inside the probed source frame. Fixed
+coordinates only — no tracking. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `region` —
+`{x, y, width, height, mode}` — and `sigma` (blur) or `factor` (pixelate).
+
+**Errors:** `x`/`y` not integers or negative; `width`/`height` not integers or
+below 2; region outside the source frame; unknown `mode`; `sigma`/`factor`
+out of range; no video stream; output name invalid or already exists; FFmpeg
+failure.
+
+### `apply_hue`
+
+Shift hue, saturation, and brightness with the FFmpeg `hue` filter.
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
+| `hue` | number | Hue shift in degrees, `-360`–`360` (default `0`). |
+| `saturation` | number | Saturation scale, `-1`–`1` (default `1`); negative values invert the hue range. |
+| `brightness` | number | Brightness shift, `-1`–`1` (default `0`). |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_hue.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+emitted as `hue=h=<hue>:s=<saturation>:b=<brightness>`. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions) plus `hue`,
+`saturation`, and `brightness`.
+
+**Errors:** any parameter non-finite or out of range; FFmpeg failure (e.g.
+input without a video stream); output name invalid or already exists.
+
+### `deinterlace`
+
+Deinterlace with the FFmpeg `yadif` filter (default `send_frame` mode).
+
+| Param | Type | Notes |
+| --- | --- | --- |
+| `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist, and contain a video stream. |
+| `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_deinterlaced.mp4` (D-015). |
+
+Behavior: single re-encode (libx264 CRF 18 + AAC 192k); audio preserved;
+parameter-free `yadif`. Refuses to overwrite.
+
+**Returns:** the shared render result (see Conventions).
+
+**Errors:** no video stream; output name invalid or already exists; FFmpeg
+failure.
+
 ### `combine_effects`
 
 Apply several effects to one input in a single render.
@@ -614,7 +705,8 @@ Apply several effects to one input in a single render.
 | Param | Type | Notes |
 | --- | --- | --- |
 | `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
-| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`), `speed` (`factor 0.1–10`; audio uses an `atempo` chain), `rotate` (`angle` one of `90`/`180`/`270`), `flip` (`horizontal`/`vertical` booleans — at least one true), `letterbox` (`width` and/or `height` px; adds black bars, never crops), `vignette` (`angle` in radians, `0 < a <= pi`, default `pi/5`), `colortemperature` (`temperature` kelvin `1000`–`40000`, default `6500`; `color_temperature` is accepted as an alias), `loudnorm` (audio only), `echo` (`in_delay_ms`/`out_delay_ms` `1`–`10000`, `decay`/`out_decay` `> 0` and `<= 1`; audio only), `grain` (`strength` `1`–`100`, default `10`; `temporal` boolean, default `true`), `tint` (`hue` `0`–`360`, default `20`; `saturation`/`lightness` `0`–`1`, defaults `1`/`0.5`; requires FFmpeg ≥ 5.1), `gamma` (`gamma` `0.1`–`9.99`, default `1`; optional `red`/`green`/`blue` overrides, same range, defaulting to the base), `pixelate` (`factor` integer `2`–`64`, default `16`; requires a video stream), `reverse` (no parameters; reverses the audio too when a track is present; buffers the whole clip in memory). |
+| `effects` | object[] | Ordered list of effect objects, each with a `type`: `color` (`brightness`/`contrast`/`saturation`), `fade` (`fade_in`/`fade_out` seconds — at least one `> 0`, within the input's duration), `scale` (`width` and/or `height`), `volume` (multiplier `>= 0`; audio only — the input must have an audio track), `blur` (`sigma > 0`, `<= 100`, default `5`), `sharpen` (`amount > 0`, `<= 5`, default `1`), `speed` (`factor 0.1–10`; audio uses an `atempo` chain), `rotate` (`angle` one of `90`/`180`/`270`), `flip` (`horizontal`/`vertical` booleans — at least one true), `letterbox` (`width` and/or `height` px; adds black bars, never crops), `vignette` (`angle` in radians, `0 < a <= pi`, default `pi/5`), `colortemperature` (`temperature` kelvin `1000`–`40000`, default `6500`; `color_temperature` is accepted as an alias), `loudnorm` (audio only), `echo` (`in_delay_ms`/`out_delay_ms` `1`–`10000`, `decay`/`out_decay` `> 0` and `<= 1`; audio only), `grain` (`strength` `1`–`100`, default `10`; `temporal` boolean, default `true`), `tint` (`hue` `0`–`360`, default `20`; `saturation`/`lightness` `0`–`1`, defaults `1`/`0.5`; requires FFmpeg ≥ 5.1), `gamma` (`gamma` `0.1`–`9.99`, default `1`; optional `red`/`green`/`blue` overrides, same range, defaulting to the base), `pixelate` (`factor` integer `2`–`64`, default `16`; requires a video stream), `reverse` (no parameters; reverses the audio too when a track is present; buffers the whole clip in memory), `hue` (`hue` degrees `-360`–`360`, default `0`; `saturation`/`brightness` `-1`–`1`, defaults `1`/`0`), `deinterlace` (no parameters; `yadif`). |
+| `preset` | string | Optional named base effect list — `cinematic`, `social`, `vhs`, or `bw` — expanded before validation and applied first, with explicit `effects` appended after it. `effects` may be omitted or empty when a preset is given. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_combined.mp4` (D-015). |
 
 Behavior: effects are applied in the given order and joined into one FFmpeg
@@ -622,15 +714,19 @@ filter graph; the result is re-encoded once (libx264 CRF 18 + AAC 192k) with
 audio preserved. When no video filter is produced (e.g. `volume` only), the
 video stream is stream-copied. A `reverse` entry also reverses the audio
 (`areverse`) when the input has a track, and buffers the whole clip in
-memory — keep inputs modest. Refuses to overwrite.
+memory — keep inputs modest. A `preset` is shorthand for its built-in effect
+list: the preset effects run first and any explicit `effects` are appended
+after them. Refuses to overwrite.
 
 **Returns:** the shared render result (see Conventions) plus `effects_applied` —
-the list of applied effect types, in order.
+the list of applied effect types, in order — and `preset`, the preset name,
+when a preset was used.
 
-**Errors:** empty list; entries that are not objects or have a missing/unknown
-`type`; `volume`, `loudnorm`, or `echo` on an input without audio; `pixelate`
-or `reverse` on an input without a video stream; fade durations outside the
-input's duration; output name invalid or already exists; FFmpeg failure.
+**Errors:** empty effect list (no preset and no `effects`); unknown `preset`;
+entries that are not objects or have a missing/unknown `type`; `volume`,
+`loudnorm`, or `echo` on an input without audio; `pixelate` or `reverse` on
+an input without a video stream; fade durations outside the input's duration;
+output name invalid or already exists; FFmpeg failure.
 
 ---
 
