@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 58 tools are **implemented** and registered by `create_server()`
+All 59 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 58 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video` (composition), `analyze_audio`, `find_cut_points` (analysis), `register_asset`, `list_assets`,
+`annotate_video` (composition), `analyze_audio`, `find_cut_points`, `reduce_noise` (analysis and sound repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1144,6 +1144,34 @@ picture and pauses in the sound. Read-only.
 
 **Errors:** path-safety violations; file not found; not a video or audio file
 with a known duration; values out of range; FFmpeg failure.
+
+### `reduce_noise`
+
+Remove steady background noise, such as hiss, hum, or a fan, from a video or
+audio file. The noise is learned from a pause in the recording.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `strength_db` | number | `12` | How much quieter the noise gets, in decibels (1–40). Above about 20, voices can start to sound hollow or watery. |
+| `noise_start`, `noise_end` | number | *(automatic)* | A moment with only noise, in seconds, at least 0.3 apart. Pass both or neither. |
+| `output_name` | string | *(none)* | Defaults to `<stem>_denoised.mp4`, or `.m4a` for an audio file. Audio files can also be written in the formats of `extract_audio`. |
+
+- The picture is copied unchanged, and the sound stays in sync.
+- The noise is taken next to the speech, because silence elsewhere, such as
+  under a title card, can be quieter. With several pauses, one with a typical
+  level is used.
+- Changing noise such as traffic, wind, music, or other voices is not removed
+  well.
+- Use it before `normalize_loudness`, which would also make the noise louder,
+  and before mixing in music.
+
+**Returns:** the shared render result (see Conventions) plus `strength_db`,
+`noise_level_db` (before), and `noise_sample` (`{start, end}`).
+
+**Errors:** no sound; no pause to learn from (pass `noise_start` and
+`noise_end`); no noticeable noise; values out of range; unsupported audio
+extension; output name invalid or already exists; FFmpeg failure.
 
 ---
 

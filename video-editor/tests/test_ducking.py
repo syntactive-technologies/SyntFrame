@@ -127,7 +127,7 @@ def test_rejected(call_error, source, music, message) -> None:
 
 def test_detection() -> None:
     def ranges(*parts: tuple[float, float]) -> list[tuple[float, float]]:
-        return ducking._loud_ranges(
+        return ducking.loud_ranges(
             [10 ** (db / 10) for seconds, db in parts for _ in range(round(seconds * 20))]
         )
 
