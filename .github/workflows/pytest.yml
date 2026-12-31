@@ -1,11 +1,10 @@
 # GitHub Actions workflow: run the video-editor pytest suite.
 #
-# Why windows-latest only: requirements.txt pins pywin32 (Windows-only), and
-# the verified runtime environment is Windows (see README / PROJECT_STATUS.md).
-# Adding a Linux runner requires splitting Windows-only dependencies first.
+# Runs on Windows and Linux with the same Python versions.
 #
-# GitHub-hosted Windows runners do not include FFmpeg, so install it explicitly
-# before verifying the toolchain.
+# GitHub-hosted runners do not include FFmpeg, so install it explicitly before
+# verifying the toolchain. The versions differ on purpose: Windows gets the
+# newest release, Linux the one packaged by Ubuntu.
 
 name: Tests
 
@@ -17,13 +16,14 @@ on:
 
 jobs:
   pytest:
-    name: pytest (Python ${{ matrix.python-version }})
-    runs-on: windows-latest
+    name: pytest (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.13", "3.14"]
+        os: [windows-latest, ubuntu-26.04]
+        python-version: ["3.13", "3.14", "3.15"]
 
     steps:
       - name: Check out repository
@@ -36,10 +36,30 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           choco install ffmpeg -y --no-progress
+
+      # add_captions looks up named fonts only in the Windows Fonts directory
+      # (%SystemRoot%/Fonts), so give the caption tests free fonts under the
+      # Windows file names.
+      - name: Install FFmpeg and caption fonts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
+          fonts="$RUNNER_TEMP/windows/Fonts"
+          liberation=/usr/share/fonts/truetype/liberation
+          mkdir -p "$fonts"
+          cp "$liberation/LiberationSans-Regular.ttf" "$fonts/arial.ttf"
+          cp "$liberation/LiberationSans-Bold.ttf" "$fonts/arialbd.ttf"
+          cp "$liberation/LiberationSans-Italic.ttf" "$fonts/ariali.ttf"
+          cp "$liberation/LiberationSans-BoldItalic.ttf" "$fonts/arialbi.ttf"
+          cp "$liberation/LiberationSerif-Regular.ttf" "$fonts/georgia.ttf"
+          cp "$liberation/LiberationSerif-Bold.ttf" "$fonts/georgiab.ttf"
+          echo "SystemRoot=$RUNNER_TEMP/windows" >> "$GITHUB_ENV"
 
       - name: Verify FFmpeg toolchain
         shell: pwsh
