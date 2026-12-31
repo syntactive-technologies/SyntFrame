@@ -27,6 +27,7 @@ from .tools import (
     editing,
     effects,
     inspection,
+    lut,
     noise,
     outputs,
     overlay_video,
@@ -56,7 +57,8 @@ SERVER_INSTRUCTIONS = (
     "renders with delete_output and rename_output. Apply effects with "
     "extract_thumbnail, preview_frames, apply_color, set_volume, fade, "
     "scale_video, crop_video, and apply_blur, apply_sharpen, or stack "
-    "several effects in one render with combine_effects. Burn subtitles "
+    "several effects in one render with combine_effects. Apply the colour "
+    "look of a .cube file with apply_lut. Burn subtitles "
     "with add_captions (from an .srt file or written out, per-caption font, "
     "size, color, outline, box, alignment, offsets, margins, shadow, "
     "bold/italic, presets, fade/slide in-out, and word-wrap). "
@@ -117,6 +119,7 @@ def create_server() -> MCPServer:
     inspection.register(server)
     editing.register(server)
     effects.register(server)
+    lut.register(server)
     outputs.register(server)
     captions.register(server)
     compose_media.register(server)

@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 60 tools are **implemented** and registered by `create_server()`
+All 61 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -9,7 +9,7 @@ All 60 tools are **implemented** and registered by `create_server()`
 `letterbox_video`, `apply_vignette`, `apply_color_temperature`,
 `normalize_loudness`, `add_echo`, `apply_film_grain`, `apply_tint`,
 `apply_gamma`, `apply_pixelate`, `blur_region`, `apply_hue`, `deinterlace`,
-`reverse_video`, `combine_effects` (effects),
+`reverse_video`, `combine_effects`, `apply_lut` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
@@ -729,6 +729,33 @@ entries that are not objects or have a missing/unknown `type`; `volume`,
 `loudnorm`, or `echo` on an input without audio; `pixelate` or `reverse` on
 an input without a video stream; fade durations outside the input's duration;
 output name invalid or already exists; FFmpeg failure.
+
+### `apply_lut`
+
+Give a video the colour look of a LUT: a `.cube` file, as used by DaVinci
+Resolve, Premiere, and cameras.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `lut` | string | *(required)* | The `.cube` file, for example `input/resources/other/look.cube`. |
+| `strength` | number | `1` | Mixes the look with the original colours: above 0, up to 1. |
+| `output_name` | string | `<stem>_lut.mp4` | Optional; bare filename in `output/`. |
+
+- A LUT expects a certain kind of footage. One made for log footage makes
+  normal video far too contrasty, and a creative look leaves log footage flat.
+- 3D tables up to 129 points per side and 1D tables are supported, with an
+  input range of 0 to 1. Files that combine a 1D and a 3D table are not.
+- The colours are calculated in 16 bits; the result is 8-bit video.
+- HD video that does not say how its colours are stored is read as BT.709, as
+  players do.
+
+**Returns:** the shared render result (see Conventions) plus `lut` and
+`strength`.
+
+**Errors:** no picture; not a `.cube` file, or an unusable one (the message
+says what is wrong and on which line); `strength` out of range; output name
+invalid or already exists; FFmpeg failure.
 
 ---
 

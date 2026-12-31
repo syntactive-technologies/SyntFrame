@@ -81,6 +81,10 @@ def _video_summary(stream: dict) -> dict[str, Any]:
         "fps_rational": timing.format_rate(rate) if rate else None,
         "pix_fmt": stream.get("pix_fmt"),
     }
+    # How the colours are stored, such as "bt709"; many files do not say.
+    color_space = stream.get("color_space")
+    if color_space not in (None, "unknown", "reserved"):
+        summary["color_space"] = color_space
     # Phones store upright video sideways; FFmpeg turns it when decoding, so
     # width and height are swapped in every render.
     for side_data in stream.get("side_data_list") or []:

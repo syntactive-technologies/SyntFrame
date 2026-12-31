@@ -9,7 +9,7 @@ shell commands.
 
 ## Feature highlights
 
-- **60 tools across 9 groups**: inspection, editing, effects, outputs,
+- **61 tools across 9 groups**: inspection, editing, effects, outputs,
   captions, composition, audio analysis, asset provenance, and timeline
   projects.
 - **Non-destructive by design**: input files are never modified or moved,
@@ -164,7 +164,7 @@ the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**60 tools** are implemented. Full specifications (parameters, returns,
+**61 tools** are implemented. Full specifications (parameters, returns,
   errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
 Groups, in registration order:
 
@@ -214,6 +214,7 @@ Groups, in registration order:
 | `deinterlace` | Turn interlaced footage into progressive |
 | `reverse_video` | Play the clip in reverse (`reverse`; audio reversed too) |
 | `combine_effects` | Chain several of the above in a single render (19 effect types) |
+| `apply_lut` | Apply the colour look of a `.cube` file, with adjustable strength |
 
 **Outputs**
 
@@ -303,7 +304,7 @@ Groups, in registration order:
 
 ## Status
 
-- **60 tools** registered across 9 groups.
+- **61 tools** registered across 9 groups.
 - GitHub Actions runs the test suite on Windows and Linux with Python 3.13,
   3.14, and 3.15.
 
