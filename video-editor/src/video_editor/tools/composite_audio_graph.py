@@ -43,8 +43,9 @@ silence base makes it unnecessary.
 
 Each audio input chain, in plan order:
 
-1. ``atrim`` by source frames converted to seconds -- at the clip's
-   source fps when the file has a video stream (on a video or an audio
+1. ``aresample=async=1:first_pts=0`` puts silence before sound that starts
+   later than the picture, then ``atrim`` by source frames converted to
+   seconds -- at the clip's source fps when the file has a video stream (on a video or an audio
    track), or at the project fps for audio-only clips (the planner's
    audio-only rule: source frames are project frames when the clip has
    no video stream).
@@ -353,7 +354,12 @@ def _audio_chain(
         (Fraction(audio.timeline_start_frame, 1) / Fraction(str(project_fps)))
         * 1000
     )
-    parts = [f"[{audio.input_index}:a]atrim={trim_spec},asetpts=PTS-STARTPTS"]
+    # Sound that starts after the picture gets silence in front, or resetting
+    # the timestamps would play it too early.
+    parts = [
+        f"[{audio.input_index}:a]aresample=async=1:first_pts=0,"
+        f"atrim={trim_spec},asetpts=PTS-STARTPTS"
+    ]
     if audio.fade_in_frames:
         seconds = _format_seconds(audio.fade_in_frames, project_fps)
         parts.append(f"afade=t=in:st=0:d={seconds}:curve=qsin")

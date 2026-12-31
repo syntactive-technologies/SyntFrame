@@ -471,6 +471,37 @@ def test_audio_track_video_file_trims_at_its_own_fps(call, clips, media) -> None
     assert max(peaks[11:19]) < 500, peaks
 
 
+@pytest.mark.parametrize(
+    ("source_in", "silent"), [(0, range(1, 9)), (15, range(1, 3))]
+)
+def test_sound_that_starts_late_stays_in_sync(
+    call, media, source_in, silent
+) -> None:
+    # The sound starts 1 s after the picture and lasts until the end.
+    media.generate(
+        [
+            "-f", "lavfi", "-i", "color=c=red:size=320x240:rate=25:duration=3",
+            "-itsoffset", "1", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        ],
+        dest="footage", name="___rc_late.mp4", timeout=120,
+    )
+    name = f"___rc_late_{source_in}"
+    call("create_timeline_project", {"name": name})
+    call(
+        "add_timeline_clip",
+        {
+            "name": name, "path": "input/footage/___rc_late.mp4",
+            "source_in_frame": source_in,
+        },
+    )
+    payload = call("render_composite", {"name": name})
+    peaks = _peaks(project.PROJECT_ROOT / payload["output"])
+    assert max(peaks[i] for i in silent) < 500, peaks
+    first = silent.stop + 2
+    assert min(peaks[first:first + 15]) > 2000, peaks
+
+
 def _chroma_at(video_path: Path, seconds: float) -> dict[str, float]:
     """Mean YAVG/UAVG/VAVG of the first second of *video_path* at *seconds*.
 

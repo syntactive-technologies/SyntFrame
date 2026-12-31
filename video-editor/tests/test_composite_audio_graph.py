@@ -154,7 +154,8 @@ def test_single_audio_input_graph_exact() -> None:
     assert graph == (
         "aevalsrc=0|0:d=2:s=48000:c=stereo,aresample=48000,"
         "aformat=sample_fmts=fltp:channel_layouts=stereo[silence];"
-        "[0:a]atrim=start=0,asetpts=PTS-STARTPTS,aresample=48000,"
+        "[0:a]aresample=async=1:first_pts=0,"
+        "atrim=start=0,asetpts=PTS-STARTPTS,aresample=48000,"
         "aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1[a0];"
         "[silence][a0]amix=inputs=2:duration=longest:normalize=0[mixed];"
         "[mixed]atrim=0:2,asetpts=PTS-STARTPTS[aout]"
