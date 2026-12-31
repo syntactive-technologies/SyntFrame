@@ -278,6 +278,8 @@ versioning follows semantic versioning once the first release is cut.
   Windows). The shared audio settings now select the `twoloop` AAC coder,
   because the new default can loop forever when sound follows silence, and
   `wipe_video` pads its audio to a fixed length instead of endlessly.
+- `add_captions` no longer shows an extra blank line at each line break on
+  Windows, or anywhere when the caption text contains Windows line endings.
 - Timeline placement, overlap checks, and v1 migration used source frame
   counts as project frames, which misplaced clips whose fps differs from the
   project's. Placements already stored in v2 projects are not changed.

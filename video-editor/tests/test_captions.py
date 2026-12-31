@@ -1111,3 +1111,11 @@ def test_unit_parse_effect_defaults_and_validation(tmp_path: Path) -> None:
         _parse_unit(tmp_path, end=1.5, fade_in=2.0)
     with pytest.raises(Exception):  # ToolError: rotation out of range
         _parse_unit(tmp_path, end=1.5, rotation=181)
+
+
+@pytest.mark.parametrize("text", ["one\ntwo", "one\r\ntwo", "one\rtwo"])
+def test_line_breaks_are_single_characters(tmp_path, text) -> None:
+    """drawtext renders a CRLF as a break plus an extra blank line."""
+    path = tmp_path / "caption.txt"
+    _captions_mod._write_text(path, text)
+    assert path.read_bytes() == b"one\rtwo"

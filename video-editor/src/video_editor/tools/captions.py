@@ -225,6 +225,15 @@ def _make_tmp_dir() -> Path:
     )
 
 
+def _write_text(path: Path, text: str) -> None:
+    """Write drawtext input with exactly one character per line break.
+
+    drawtext counts CR and LF as separate breaks, so a CRLF (which Windows
+    would write for every newline) shows up as an extra blank line.
+    """
+    path.write_bytes("\r".join(text.splitlines()).encode("utf-8"))
+
+
 def _windows_fonts_dir() -> Path:
     root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
     return Path(root) / "Fonts"
@@ -952,7 +961,7 @@ def register(server: MCPServer) -> None:
         try:
             for index, caption in enumerate(parsed):
                 text_path = tmp_dir / f"caption_{index}.txt"
-                text_path.write_text(caption["text"], encoding="utf-8")
+                _write_text(text_path, caption["text"])
                 caption["text_path"] = text_path
             filtergraph = ",".join(
                 f for c in parsed for f in _drawtext_filters(c)
