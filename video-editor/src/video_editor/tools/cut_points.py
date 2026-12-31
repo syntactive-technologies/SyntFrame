@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import math
 import re
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import timing
 from . import ducking
 from .common import _probe_summary, _rel, _resolve_input, _run_ffmpeg_or_raise
 
@@ -37,7 +39,7 @@ def _number(value: float, label: str, low: float, high: float) -> float:
 
 
 def _scene_changes(
-    source: Path, fps: float | None, threshold: float
+    source: Path, fps: Fraction | None, threshold: float
 ) -> list[dict[str, Any]]:
     report = _run_ffmpeg_or_raise([
         "-hide_banner", "-loglevel", "error", "-i", str(source), "-map", "0:v:0",
@@ -53,7 +55,10 @@ def _scene_changes(
             time = float(match["time"])
             changes.append({
                 "time": round(time, 3),
-                "frame": round(time * fps) if fps else None,
+                # The last frame / fps that is not past the cut: a timeline
+                # trim there starts on the new shot, also when the picture
+                # starts a little after 0. The margin covers rounded times.
+                "frame": math.floor(time * fps + 0.1) if fps else None,
                 "score": round(float(match["score"]), 1),
             })
     return changes
@@ -118,9 +123,9 @@ def register(server: MCPServer) -> None:
 
         changes = pauses = None
         if summary["video"]:
-            changes = _scene_changes(
-                resolved, summary["video"][0].get("fps"), threshold
-            )
+            video = summary["video"][0]
+            rate = timing.source_rate(video.get("fps"), video.get("fps_rational"))
+            changes = _scene_changes(resolved, rate, threshold)
         if summary["audio"]:
             pauses = _pauses(resolved, duration, min_pause)
         return {
