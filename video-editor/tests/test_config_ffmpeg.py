@@ -61,6 +61,20 @@ def test_timeout() -> None:
         )
 
 
+def test_shared_audio_args_encode_sound_after_silence() -> None:
+    """FFmpeg 9.1's default AAC coder never finishes on this input at 192k."""
+    from video_editor.tools import common
+
+    runner.run_ffmpeg(
+        [
+            "-v", "error", "-f", "lavfi",
+            "-i", "sine=f=440:r=48000:d=2,adelay=1000:all=1",
+            *common._AUDIO_ARGS, "-f", "null", "-",
+        ],
+        timeout=20,
+    )
+
+
 def test_edit_timeout_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(config.ENV_EDIT_TIMEOUT, raising=False)
     assert config.get_edit_timeout() == 600.0

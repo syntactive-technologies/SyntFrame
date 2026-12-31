@@ -218,13 +218,13 @@ _AUDIO_EXTENSIONS: dict[str, dict[str, Any]] = {
         "encoders": ["-c:a", "libmp3lame", "-q:a", "2"], "codec": "mp3",
     },
     ".m4a": {
-        "encoders": ["-c:a", "aac", "-b:a", "192k"], "codec": "aac",
+        "encoders": _AUDIO_ARGS, "codec": "aac",
     },
     ".mp4": {
-        "encoders": ["-c:a", "aac", "-b:a", "192k"], "codec": "aac",
+        "encoders": _AUDIO_ARGS, "codec": "aac",
     },
     ".aac": {
-        "encoders": ["-c:a", "aac", "-b:a", "192k"], "codec": "aac",
+        "encoders": _AUDIO_ARGS, "codec": "aac",
     },
     ".wav": {
         "encoders": ["-c:a", "pcm_s16le"], "codec": "pcm_s16le",
