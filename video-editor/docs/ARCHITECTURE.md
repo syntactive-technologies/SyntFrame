@@ -145,8 +145,9 @@ required (D-009); the MCP host config points `command` at the venv Python and
 
 ## State and progress files (D-006)
 
-`PROJECT_STATUS.md`, `CHANGELOG.md`, `DECISIONS.md`, `TODO.md` are the source
-of truth, updated after every significant task. `get_project_status` does
+`CHANGELOG.md` and `DECISIONS.md` are the source of truth, updated after every
+significant task (`PROJECT_STATUS.md` and `TODO.md` are local notes, not in the
+repository). `get_project_status` does
 **not** read them: it reports live state derived from the filesystem and
 FFmpeg toolchain (D-012), so agents see authoritative project state through
 MCP. A future render log under `output/` may be added in the backlog.

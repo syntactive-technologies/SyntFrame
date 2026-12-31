@@ -4,7 +4,7 @@
 
 ### 1. Create a virtual environment
 
-Install Python 3.14 or newer, then open a terminal in the project root (the directory containing `run_server.py` and `requirements.txt`).
+Install Python 3.13 or newer (the commands below use 3.14), then open a terminal in the project root (the directory containing `run_server.py` and `requirements.txt`).
 
 **Windows — PowerShell**
 

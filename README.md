@@ -78,8 +78,7 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 
 ## Setup
 
-1. Python 3.14 or newer (the project is developed and verified on
-   Python 3.14).
+1. Python 3.13 or newer (CI tests 3.13, 3.14, and 3.15).
 2. Create a virtual environment and install dependencies:
 
    ```powershell
@@ -109,8 +108,6 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 ├── LICENSE                     # Apache 2.0
 ├── CHANGELOG.md                # notable changes
 ├── DECISIONS.md                # accepted design decisions (D-001 and on)
-├── PROJECT_STATUS.md           # current milestone + verified environment
-├── TODO.md                     # milestone checklist
 └── video-editor/               # the server project
     ├── src/video_editor/       # Python package: server, tools, media helpers
     ├── tests/                  # test suite (run with pytest)
@@ -185,6 +182,7 @@ Groups, in registration order:
 | --- | --- |
 | `trim_video` | Cut a `[start, end)` segment out of an input clip |
 | `concatenate_videos` | Join two or more clips, in order, into one video |
+| `extract_audio` | Save the audio track as an audio file |
 
 **Effects**
 
@@ -211,6 +209,9 @@ Groups, in registration order:
 | `apply_tint` | Tint the whole image (hue/saturation/lightness, `colorize`) |
 | `apply_gamma` | Adjust gamma globally or per RGB channel (`lutyuv` lookups) |
 | `apply_pixelate` | Pixelated look (two-stage `scale` with `neighbor`) |
+| `blur_region` | Blur or pixelate a fixed rectangle of the frame |
+| `apply_hue` | Shift hue, saturation, and brightness |
+| `deinterlace` | Turn interlaced footage into progressive |
 | `reverse_video` | Play the clip in reverse (`reverse`; audio reversed too) |
 | `combine_effects` | Chain several of the above in a single render (19 effect types) |
 
@@ -235,6 +236,7 @@ Groups, in registration order:
 | --- | --- |
 | `compose_media` | Layer background music, sound effects, and image overlays in one render |
 | `overlay_video` | Picture-in-picture: one video on another (position, size, timing, audio mode) |
+| `wipe_video` | Join two clips with a transition (wipe, slide, fade, dissolve) |
 | `spotlight_video` | Freeze a frame, dim all but one detail, zoom to it and back, resume playback |
 | `annotate_video` | Freeze a frame, mute its colours, draw a circle or arrow with a label, resume playback |
 
@@ -262,7 +264,8 @@ Groups, in registration order:
 | `add_timeline_track` | Add another video or audio track |
 | `update_timeline_clip` | Edit a clip's placement; validated before anything is written |
 | `remove_timeline_clip` | Remove a clip; its id is retired and never reused |
-| `build_timeline` | Validate the project, then render the selected clips into `output/` |
+| `build_timeline` | Validate the project, then join the selected clips into one video |
+| `render_composite` | Render the project as layers: overlapping video tracks, gaps, and mixed audio |
 | `list_timeline_projects` | List timeline projects with clip and build counts |
 | `get_timeline_project` | Full project document (tracks, clips, build history) |
 | `delete_timeline_project` | Delete a project plan; its renders are kept |
@@ -275,9 +278,8 @@ Groups, in registration order:
   tool reference with parameters, return shapes, and error behavior.
 - [video-editor/docs/ARCHITECTURE.md](video-editor/docs/ARCHITECTURE.md):
   component design, module plan, transports, and the safety model.
-- Progress and decision records at the repo root: [PROJECT_STATUS.md](PROJECT_STATUS.md),
-  [CHANGELOG.md](CHANGELOG.md), [DECISIONS.md](DECISIONS.md), and
-  [TODO.md](TODO.md).
+- Change and decision records at the repo root: [CHANGELOG.md](CHANGELOG.md)
+  and [DECISIONS.md](DECISIONS.md).
 
 ## Principles
 
@@ -293,23 +295,14 @@ Groups, in registration order:
 - **Structured errors**: tool failures surface as MCP tool errors with an
   `is_error` flag and actionable detail (stderr tail, validation list),
   never silent success (D-011).
-- **Traceable state**: the markdown progress files at the repo root
-  (`PROJECT_STATUS.md`, `CHANGELOG.md`, `DECISIONS.md`, `TODO.md`) are the
-  source of truth and are updated after every significant task.
+- **Traceable state**: `CHANGELOG.md` and `DECISIONS.md` at the repo root
+  record what changed and why.
 
 ## Status
 
-- All planned tool milestones have been delivered; the latest is M5.4
-  (timeline correctness & frame semantics, on top of the D-026 effects set).
 - **57 tools** registered across 9 groups.
-- Test suite: **verification run pending** for the D-026 additions and the
-  M5.4 tests (previous baseline: 323 passed, 1 skipped; the new tests in
-  `video-editor/tests/test_new_effects.py` and
-  `video-editor/tests/test_timeline.py` are written, and the user runs the
-  suite locally — see [PROJECT_STATUS.md](PROJECT_STATUS.md) for the live
-  milestone state and the verified environment).
-- Still pending: M5.2 placement test coverage, the M5.4 verification run,
-  and the M5 end-to-end integration test.
+- GitHub Actions runs the test suite on Windows and Linux with Python 3.13,
+  3.14, and 3.15.
 
 ## License
 

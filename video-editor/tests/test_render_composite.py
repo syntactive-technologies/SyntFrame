@@ -15,6 +15,7 @@ Run: pytest tests/test_render_composite.py
 
 from __future__ import annotations
 
+import array
 import json
 import os
 import re
@@ -32,6 +33,7 @@ SILENT_PROJECT = "___rc_silent"
 AUDIO_ONLY_PROJECT = "___rc_audio_only"
 TWICE_PROJECT = "___rc_twice"
 COLOR_PROJECT = "___rc_color"
+AUDIO_TRIM_PROJECT = "___rc_audio_trim"
 
 FIXTURE_A = "___rc_a.mp4"  # 2 s, 320x240@25, 440 Hz sine (audio+video)
 FIXTURE_B = "___rc_b.mp4"  # 2 s, 640x480@10, 880 Hz sine (incompatible)
@@ -413,6 +415,60 @@ def test_render_audio_only_project_rejected(call, call_error, clips) -> None:
     )
     text = call_error("render_composite", {"name": AUDIO_ONLY_PROJECT})
     assert "no usable video" in text or "video" in text.lower(), _first(text)
+
+
+def _peaks(video_path: Path, window: float = 0.1) -> list[int]:
+    """Loudest sample (0-32767) in each *window* seconds of the audio."""
+    raw_path = video_path.with_suffix(".pcm")
+    try:
+        runner.run_ffmpeg(
+            [
+                "-hide_banner", "-loglevel", "error", "-i", str(video_path),
+                "-map", "0:a:0", "-ac", "1", "-ar", "48000",
+                "-f", "s16le", str(raw_path),
+            ],
+            timeout=120,
+        )
+        samples = array.array("h", raw_path.read_bytes())
+    finally:
+        raw_path.unlink(missing_ok=True)
+    step = int(48000 * window)
+    return [
+        max(map(abs, samples[i:i + step])) for i in range(0, len(samples), step)
+    ]
+
+
+def test_audio_track_video_file_trims_at_its_own_fps(call, clips, media) -> None:
+    # The 50 fps file is only audible between 1 s and 2 s. Its frames 50-100
+    # are exactly that second; read at the project's 25 fps they would be
+    # 2-4 s, which is silent.
+    media.generate(
+        [
+            "-f", "lavfi", "-i", "testsrc=duration=4:size=320x240:rate=50",
+            "-f", "lavfi", "-i",
+            "aevalsrc='0.5*sin(2*PI*440*t)*between(t,1,2)':d=4:s=48000",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+        ],
+        dest="footage", name="___rc_beep.mkv", timeout=120,
+    )
+    call("create_timeline_project", {"name": AUDIO_TRIM_PROJECT})
+    call("add_timeline_clip",
+         {"name": AUDIO_TRIM_PROJECT, "path": FIXTURE_C_POSIX})
+    call(
+        "add_timeline_clip",
+        {
+            "name": AUDIO_TRIM_PROJECT,
+            "path": "input/footage/___rc_beep.mkv",
+            "track": "track_2",
+            "source_in_frame": 50,
+            "source_out_frame": 100,
+        },
+    )
+    payload = call("render_composite", {"name": AUDIO_TRIM_PROJECT})
+    peaks = _peaks(project.PROJECT_ROOT / payload["output"])
+    # A 2 s render: the beep fills the first second, then silence.
+    assert min(peaks[1:9]) > 10000, peaks
+    assert max(peaks[11:19]) < 500, peaks
 
 
 def _chroma_at(video_path: Path, seconds: float) -> dict[str, float]:

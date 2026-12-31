@@ -278,6 +278,11 @@ versioning follows semantic versioning once the first release is cut.
   Windows). The shared audio settings now select the `twoloop` AAC coder,
   because the new default can loop forever when sound follows silence, and
   `wipe_video` pads its audio to a fixed length instead of endlessly.
+- `render_composite` trims a video file on an audio track at the file's own
+  frame rate. It used the project's rate, so when the two differed the wrong
+  part of the sound was used, or none.
+- The symlink escape test runs on Linux and Windows; it was always skipped
+  in CI.
 - `add_captions` finds fonts by name on Linux (with fontconfig), so captions
   no longer need a font file path there. Common Windows names such as Arial
   use the closest installed font. `arial black`, and `verdana bold` in

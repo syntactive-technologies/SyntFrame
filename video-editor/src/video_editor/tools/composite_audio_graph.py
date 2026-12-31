@@ -44,9 +44,10 @@ silence base makes it unnecessary.
 Each audio input chain, in plan order:
 
 1. ``atrim`` by source frames converted to seconds -- at the clip's
-   source fps for audio embedded in a video-track clip, or at the
-   project fps for audio-only clips (the planner's audio-only rule:
-   source frames are project frames when the clip has no video stream).
+   source fps when the file has a video stream (on a video or an audio
+   track), or at the project fps for audio-only clips (the planner's
+   audio-only rule: source frames are project frames when the clip has
+   no video stream).
    ``source_out_frame`` is the exclusive end frame; when it is ``None``
    the trim runs to the end of the source;
 2. ``asetpts=PTS-STARTPTS`` followed by ``adelay=<ms>:all=1`` (omitted
@@ -72,19 +73,6 @@ All timing values are derived from integer frames with
 :class:`fractions.Fraction` (seconds only at emission, rounded to six
 decimal places -- at most 0.5 microseconds of emission rounding), so
 identical plans produce byte-identical graphs.
-
-Limitation (M6.0c.1): an audio-track clip that also carries a video
-stream has no ``VideoLayer`` in the plan (``plan_composite`` only
-creates those for video tracks), and ``AudioInput`` carries no
-``source_fps``. Such clips therefore fall back to the audio-only
-project-fps trim rule above, which is only correct when the clip's
-source fps equals the project fps. The plan carries no information
-that distinguishes them from true audio-only clips, and inferring the
-source fps from the rounded timeline/source spans would be a guess.
-The smallest remedy is a planning-model change, not implemented here:
-add ``source_fps: float | None`` to ``AudioInput`` (populated by
-``_to_audio_input`` from the video stream when one exists, ``None``
-for audio-only clips) and prefer it in this builder.
 """
 
 from __future__ import annotations
@@ -218,6 +206,13 @@ def _validate_audio_input(audio: Any, *, total_frames: int) -> AudioInput:
             what=f"clip {audio.clip_id!r} audio_channels",
             minimum=1,
         )
+    if audio.source_fps is not None and (
+        not _is_number(audio.source_fps) or audio.source_fps <= 0
+    ):
+        raise ToolError(
+            f"clip {audio.clip_id!r} source_fps must be a positive number or "
+            f"None, got {audio.source_fps!r}"
+        )
     if audio.audio_codec is not None and (
         not isinstance(audio.audio_codec, str) or not audio.audio_codec
     ):
@@ -272,8 +267,9 @@ def _source_fps_for(audio: AudioInput, layers: Sequence[Any]) -> float | None:
     source frames, so the layer's ``source_fps`` applies (and the two
     must agree on the shared placement fields, as the planner derives
     both from one resolved clip). An audio input with no matching video
-    layer is audio-only, whose source frames the planner already treats
-    as project frames.
+    layer sits on an audio track: its own ``source_fps`` applies, which
+    is ``None`` for audio-only files, whose source frames the planner
+    already treats as project frames.
     """
     for layer in layers:
         if not isinstance(layer, VideoLayer) or layer.clip_id != audio.clip_id:
@@ -299,7 +295,7 @@ def _source_fps_for(audio: AudioInput, layers: Sequence[Any]) -> float | None:
                 f"got {layer.source_fps!r}"
             )
         return float(layer.source_fps)
-    return None
+    return None if audio.source_fps is None else float(audio.source_fps)
 
 
 # ---------------------------------------------------------------------------
@@ -381,11 +377,8 @@ def build_audio_filter_graph(plan: CompositePlan) -> str:
     mix_inputs = ["[silence]"]
     for position, audio in enumerate(inputs):
         source_fps = _source_fps_for(audio, plan.video_layers)
-        # Embedded audio on a video-track clip trims at the source fps;
-        # everything else uses the project fps (audio-only source frames
-        # are project frames). Audio-track clips carrying a video stream
-        # have no VideoLayer, so they take this fallback too -- see the
-        # module docstring's limitation note.
+        # Files with a video stream trim at their own fps; audio-only
+        # source frames are project frames.
         trim_fps = source_fps if source_fps is not None else project_fps
         label = f"a{position}"
         parts.append(

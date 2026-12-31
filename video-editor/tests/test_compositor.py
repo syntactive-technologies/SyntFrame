@@ -367,6 +367,7 @@ def test_audio_track_video_clip_converts_length_via_source_fps() -> None:
     )
     plan = plan_composite(doc(clips), summaries=summaries)
     assert plan.audio_inputs[0].timeline_end_frame == 50
+    assert plan.audio_inputs[0].source_fps == 10.0
 
 
 def test_video_only_clip_has_no_audio_input() -> None:

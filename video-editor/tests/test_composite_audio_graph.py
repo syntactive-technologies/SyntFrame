@@ -39,6 +39,7 @@ def audio(
     volume: float = 1.0,
     audio_sample_rate_hz: int | None = 44100,
     audio_channels: int | None = 2,
+    source_fps: float | None = None,
 ) -> AudioInput:
     return AudioInput(
         clip_id=clip_id,
@@ -55,6 +56,7 @@ def audio(
         audio_codec="aac",
         audio_channels=audio_channels,
         audio_sample_rate_hz=audio_sample_rate_hz,
+        source_fps=source_fps,
     )
 
 
@@ -214,6 +216,19 @@ def test_audio_only_trim_uses_project_fps() -> None:
     assert "atrim=start=1:end" not in build_audio_filter_graph(
         make_plan([audio(start=0, end=25, source_in=25)])
     )
+
+
+def test_audio_track_video_file_trims_at_source_fps() -> None:
+    # No video layer for this clip: the rate comes from the audio input.
+    graph = build_audio_filter_graph(
+        make_plan([audio(end=25, source_in=50, source_out=100, source_fps=50.0)])
+    )
+    assert "atrim=start=1:end=2" in graph
+
+
+@pytest.mark.parametrize("bad_fps", [0, -25.0, float("nan"), "25", True])
+def test_invalid_audio_source_fps_rejected(bad_fps: Any) -> None:
+    assert "source_fps" in graph_error(make_plan([audio(source_fps=bad_fps)]))
 
 
 def test_embedded_audio_trim_uses_video_source_fps() -> None:
