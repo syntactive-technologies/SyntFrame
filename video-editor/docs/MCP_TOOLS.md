@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 64 tools are **implemented** and registered by `create_server()`
+All 65 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 64 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video`, `replace_background` (composition), `analyze_audio`, `find_cut_points`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
+`annotate_video`, `replace_background` (composition), `analyze_audio`, `find_cut_points`, `remove_pauses`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1200,6 +1200,34 @@ picture and pauses in the sound. Read-only.
 
 **Errors:** path-safety violations; file not found; not a video or audio file
 with a known duration; values out of range; FFmpeg failure.
+
+### `remove_pauses`
+
+Cut the pauses out of a video or audio file with speech, in one render. To only
+see where the pauses are, use `find_cut_points`.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `min_pause` | number | `0.7` | Shortest pause to cut, in seconds (0.2–60). |
+| `keep_pause` | number | `0.3` | What stays of each pause, in seconds (0–10, less than `min_pause`). Half of it stays at the very beginning and end. |
+| `quiet_db` | number | `24` | How much quieter than the speech a pause is (6–40). Lower it when pauses with room noise stay in; raise it when soft words disappear. |
+| `output_name` | string | `<input stem>_tight.mp4` | `.m4a` for audio files, which can also be `.mp3`, `.wav`, `.flac` and so on. Never overwritten. |
+
+- Pauses are found by level, so continuous music or loud noise hides them. Add
+  music afterwards, and run `reduce_noise` first on a noisy recording.
+- All times change: make captions after this step.
+- Cuts fall on whole frames, and the sound follows the picture exactly. Sound is
+  measured in steps of 0.05 seconds, so a pause can stay up to about 0.1 seconds
+  longer than `keep_pause`.
+- The picture jumps at each cut. The sound is blended for 0.02 seconds.
+
+**Returns:** the shared render result (see Conventions) plus
+`input_duration_seconds`, `pauses_cut`, `removed_seconds`, and `cuts`: the
+removed parts as `{start, end}` in seconds of the input, at most 500.
+
+**Errors:** no sound, or only silence; no pauses found; more than 700 pauses;
+values out of range; output name invalid or already exists; FFmpeg failure.
 
 ### `reduce_noise`
 

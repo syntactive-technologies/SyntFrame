@@ -89,6 +89,7 @@ src/video_editor/
     ├── freeze.py      # shared freeze timing, audio gap and render
     ├── analysis.py    # analyze_audio
     ├── cut_points.py  # find_cut_points (shot changes and pauses)
+    ├── pauses.py      # remove_pauses (cuts pauses out of speech)
     ├── noise.py       # reduce_noise (hiss, hum)
     ├── stabilize.py   # stabilize_video (camera shake)
     ├── registry.py    # register_asset, list_assets, get_asset_info,

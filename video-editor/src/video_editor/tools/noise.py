@@ -126,6 +126,29 @@ def _filter_graph(level: float, strength_db: float, rate: int) -> str:
     )
 
 
+def _choose_output(
+    source: Path, summary: dict[str, Any], output_name: str | None, label: str
+) -> tuple[bool, Path, str]:
+    """Whether *source* has a picture, the output path, and its extension.
+
+    Sound without a picture gives an audio file.
+    """
+    # The cover art of a music file is also listed as video.
+    video = bool(summary["video"]) and (
+        source.suffix.lower() == ".mp4"
+        or source.suffix.lower() not in _AUDIO_EXTENSIONS
+    )
+    suffix = ".mp4" if video else ".m4a"
+    out_path = _resolve_output(output_name, default=f"{source.stem}_{label}{suffix}")
+    extension = ".mp4" if video else out_path.suffix.lower()
+    if extension not in _AUDIO_EXTENSIONS:
+        raise ToolError(
+            f"unsupported audio extension {extension!r}; supported: "
+            f"{', '.join(sorted(_AUDIO_EXTENSIONS))}"
+        )
+    return video, out_path, extension
+
+
 def register(server: MCPServer) -> None:
     """Register ``reduce_noise`` on *server*."""
 
@@ -172,21 +195,9 @@ def register(server: MCPServer) -> None:
         if noise_start is not None or noise_end is not None:
             chosen = _check_range(noise_start, noise_end, duration)
 
-        # The cover art of a music file is also listed as video.
-        video = bool(summary["video"]) and (
-            resolved.suffix.lower() == ".mp4"
-            or resolved.suffix.lower() not in _AUDIO_EXTENSIONS
+        video, out_path, extension = _choose_output(
+            resolved, summary, output_name, "denoised"
         )
-        suffix = ".mp4" if video else ".m4a"
-        out_path = _resolve_output(
-            output_name, default=f"{resolved.stem}_denoised{suffix}"
-        )
-        extension = ".mp4" if video else out_path.suffix.lower()
-        if extension not in _AUDIO_EXTENSIONS:
-            raise ToolError(
-                f"unsupported audio extension {extension!r}; supported: "
-                f"{', '.join(sorted(_AUDIO_EXTENSIONS))}"
-            )
 
         start, end = chosen or _find_noise(resolved)
         level = _level(resolved, start, end)
