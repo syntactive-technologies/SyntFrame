@@ -388,8 +388,11 @@ def register(server: MCPServer) -> None:
             final_audio = "[aud_i]"
 
         if final_audio:
+            # The pad must be bounded: FFmpeg 9.1 can spin forever on an endless
+            # apad, even with atrim behind it.
             filters.append(
-                f"{final_audio}apad,atrim=0:{_fmt(total)},asetpts=PTS-STARTPTS[aout]"
+                f"{final_audio}apad=whole_dur={_fmt(total)},"
+                f"atrim=0:{_fmt(total)},asetpts=PTS-STARTPTS[aout]"
             )
             final_audio = "[aout]"
 

@@ -26,7 +26,9 @@ from ..media import probe as probe_mod
 # Shared re-encode profile for every render (D-013): H.264 + AAC in an MP4
 # container with faststart for streaming.
 _VIDEO_ARGS = ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]
-_AUDIO_ARGS = ["-c:a", "aac", "-b:a", "192k"]
+# FFmpeg 9.1 made "nmr" the default AAC coder, and it can loop forever at 192k
+# when sound follows silence. "twoloop" was the default before that.
+_AUDIO_ARGS = ["-c:a", "aac", "-b:a", "192k", "-aac_coder", "twoloop"]
 _FASTSTART = ["-movflags", "+faststart"]
 
 
