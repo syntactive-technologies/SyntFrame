@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 63 tools are **implemented** and registered by `create_server()`
+All 64 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -17,7 +17,7 @@ All 63 tools are **implemented** and registered by `create_server()`
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
-`set_timeline_transition`, `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
+`set_timeline_clip_layout`, `set_timeline_transition`, `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
 `get_timeline_project`, `delete_timeline_project`, `render_composite` (timeline). The server
 identifies itself as **`video-editor` v0.1.0**.
 
@@ -1368,7 +1368,9 @@ interchangeable:
 - Placements stored before D-027 are kept exactly as they are, so older
   projects can show gaps or fail validation with overlaps. Correct them with
   `update_timeline_clip`.
-- `render_composite` honours `start_frame`, gaps, parallel tracks, and
+- Still images (such as PNG, JPEG, WebP) last `duration_frames` timeline frames
+  and take no source trim.
+- `render_composite` honours `start_frame`, gaps, parallel tracks, layouts, and
   transitions.
   `build_timeline` ignores them and concatenates the selected clips.
 
@@ -1411,6 +1413,7 @@ rejected; placement is validated before anything is written.
 | `start_frame` | integer | *(first free frame on the track)* | Placement start on the track, in timeline frames. |
 | `source_in_frame` | integer | *(0)* | First source video frame to use (inclusive). |
 | `source_out_frame` | integer | *(end of source)* | End of the source segment, in source video frames (exclusive). |
+| `duration_frames` | integer | *(five seconds)* | Only for a still image: how long it shows, in timeline frames. |
 | `volume` | number | *(1.0)* | Playback volume. |
 
 For a 2 s source at 25 fps the bound is 50: `source_out_frame` may be at most
@@ -1446,6 +1449,7 @@ clip or break track compatibility fails and leaves the document untouched
 | `track` | string | New track id; must exist and match the clip's media type. |
 | `start_frame` | integer | New placement start on the track, in timeline frames. |
 | `source_in_frame` | integer | New first source video frame (inclusive). |
+| `duration_frames` | integer | How long a still image shows, in timeline frames. |
 | `source_out_frame` | integer | New end of the source segment, in source video frames (exclusive). `null` leaves it unchanged; to clear a stored end, remove and re-add the clip. |
 | `volume` | number | New playback volume. |
 | `label` | string | New label; an empty string clears it. |
@@ -1476,6 +1480,42 @@ Remove a clip from a timeline project. The clip id is retired and never reused
 clip record.
 
 **Errors:** project not found; unknown clip id.
+
+### `set_timeline_clip_layout`
+
+Place a clip in part of the frame, for picture-in-picture, a split screen, or a
+logo. `render_composite` renders it; `build_timeline` shows every clip in the
+full frame, and says so in `validation_warnings`.
+
+- Sizes are fractions of the frame, so they do not depend on the resolution.
+- Clips on later video tracks are drawn on top. Around a placed clip, and
+  through transparent parts of an image, the tracks below are visible.
+- Settings you leave out stay as they are. `reset` first goes back to the full
+  frame.
+- A clip always stays inside the frame; where needed it is moved or made smaller.
+- In a transition between two clips in exactly the same place, a wipe or slide
+  stays inside that place. Otherwise it crosses the whole frame.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `clip_id` | string | *(required)* | A clip on a video track. |
+| `position` | string | `center` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, or `bottom-right`. |
+| `x`, `y` | number | *(none)* | Left and top edge, 0-1; together, instead of `position`. |
+| `width` | number | `1` | 0.01-1. `0.3` when a clip without a layout goes to a corner. |
+| `height` | number | *(none)* | 0.01-1. Without it, the clip keeps its shape. |
+| `margin` | number | `0` | Space to the edges of the frame, as a fraction of its width, 0-0.4. `0.02` when a clip without a layout goes to a corner. |
+| `fit` | string | `contain` | With a `height`: `contain` shows the whole clip, `cover` fills the box and crops. |
+| `opacity` | number | `1` | 0 (invisible) to 1. |
+| `reset` | boolean | `false` | Remove the stored layout first. |
+
+Split screen: on two video tracks, `position` `left` and `right`, both with
+`width` 0.5, `height` 1, and `fit` `cover`.
+
+**Returns:** `{project, clip}`: the updated clip, with its `layout`.
+
+**Errors:** project not found; unknown clip id; clip on an audio track; no
+settings; a setting out of range. The project is then left unchanged.
 
 ### `set_timeline_transition`
 
@@ -1572,6 +1612,9 @@ clips on different video tracks can overlap, and all audio is mixed. Use
   video tracks cover earlier ones. The canvas has the size of the first clip on
   the lowest video track in use; other clips are scaled to fit and centred,
   and their black bars also cover the layers below.
+- **Layouts:** clips placed with `set_timeline_clip_layout`, and still images,
+  have no black bars; the layers below show around them. A still image only
+  decides the canvas size when there are no videos.
 - **Transitions:** clips joined with `set_timeline_transition` blend into each
   other.
 - **Sound:** the audio of every selected clip is mixed at the clip's `volume`,

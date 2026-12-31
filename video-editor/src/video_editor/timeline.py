@@ -12,7 +12,9 @@ A timeline project is a placement plan under ``projects/<name>.json``
   frame offset on the project's grid, optionally trimmed in the source's own
   frames (``source_in_frame``/``source_out_frame``; see :mod:`.timing`, D-027)
   and carrying a playback ``volume``. A clip with a ``transition`` overlaps the
-  clip before it by that many frames, the only overlap allowed on a track. Each clip keeps a probe snapshot taken
+  clip before it by that many frames, the only overlap allowed on a track. A
+  ``layout`` places it in part of the frame (:mod:`.layout`), and a still image
+  has its length in ``duration_frames`` instead of a source trim. Each clip keeps a probe snapshot taken
   when it was added; builds re-probe the files to detect changes; and
 * **builds** — a history of renders produced from the project, each
   recording the clip ids used, the output path, and the join method.
@@ -40,6 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import layout as layouts
 from . import project, timing, transitions
 from .media import ffmpeg as runner
 from .media import probe as probe_mod
@@ -54,6 +57,9 @@ TRACK_KINDS = ("video", "audio")
 # One frame is no transition, and the renderer needs the second one to tell a
 # transition from rounding.
 MIN_TRANSITION_FRAMES = 2
+
+# How long a still image stays on screen by default.
+_IMAGE_SECONDS = 5
 
 # Frame rate assumed for v1 documents that do not record one; every clip
 # keeps its own probed fps, so this only affects the project-level default.
@@ -242,6 +248,12 @@ def _has_audio(clip: dict[str, Any]) -> bool:
     return clip.get("audio_codec") is not None
 
 
+def _is_image(summary: dict[str, Any]) -> bool:
+    """True for a still image. FFmpeg calls PNG files "png_pipe", and so on."""
+    container = summary["format"].get("container") or ""
+    return container == "image2" or container.endswith("_pipe")
+
+
 def _media_snapshot(summary: dict[str, Any]) -> dict[str, Any]:
     """The probe fields a clip stores, taken from a probe *summary*."""
     video = summary["video"][0] if summary["video"] else {}
@@ -288,6 +300,18 @@ def clip_length_timeline_frames(clip: dict[str, Any], project_fps: Any) -> int |
 
     Raises TimelineError when the source trim or its metadata is invalid.
     """
+    if "duration_frames" in clip:
+        frames = clip["duration_frames"]
+        if not isinstance(frames, int) or isinstance(frames, bool) or frames < 1:
+            raise TimelineError(
+                f"clip {clip.get('id')!r} has invalid duration_frames {frames!r}"
+            )
+        if clip.get("source_in_frame") or clip.get("source_out_frame") is not None:
+            raise TimelineError(
+                f"clip {clip.get('id')!r} is a still image and cannot take a "
+                f"source trim; use duration_frames"
+            )
+        return frames
     length = clip_source_range(clip).length
     if length is None:
         return None
@@ -619,8 +643,12 @@ def validate_document(
                 f"clip {clip_id!r} is on audio track {track_id!r} but has no "
                 f"audio stream"
             )
+        if clip.get("layout") is not None:
+            problem = layouts.check(clip["layout"])
+            if problem:
+                errors.append(f"clip {clip_id!r}: {problem}")
         try:
-            source = clip_source_range(clip)
+            length = clip_length_timeline_frames(clip, fps if fps_ok else _DEFAULT_FPS)
         except TimelineError as exc:
             errors.append(str(exc))
             continue
@@ -630,13 +658,12 @@ def validate_document(
                 f"clip {clip_id!r}: fps_rational {rational!r} is invalid; using "
                 f"the rounded fps {clip.get('fps')!r} instead"
             )
-        if source.length is None:
+        if length is None:
             warnings.append(
                 f"clip {clip_id!r}: duration unknown; overlap checks involving "
                 f"it are skipped"
             )
         elif start_ok and fps_ok:
-            length = timing.timeline_frames(source.length, fps)
             placed.setdefault(track_id, []).append(
                 {"id": clip_id, "start": start, "length": length, "clip": clip}
             )
@@ -876,6 +903,7 @@ def add_clip(
     source_in_frame: int | None = None,
     source_out_frame: int | None = None,
     volume: float | None = None,
+    duration_frames: int | None = None,
 ) -> dict[str, Any]:
     """Add a clip referencing *raw_path* to project *name* and return it.
 
@@ -885,7 +913,8 @@ def add_clip(
     to the first free frame on the target track; *source_in_frame*
     (inclusive) and *source_out_frame* (exclusive, defaults to the end) trim
     the source in its own video frames, so audio-only media takes neither
-    (D-027); *volume* is the clip's playback volume.
+    (D-027); *volume* is the clip's playback volume. A still image shows for
+    *duration_frames* project frames (default: five seconds).
 
     The path resolves through ``project.resolve_chain_input`` (D-020), so
     footage, resources, and earlier renders under ``output/`` are all valid
@@ -967,6 +996,19 @@ def add_clip(
             **_media_snapshot(summary),
             "added_at": _now(),
         }
+        if _is_image(summary):
+            if duration_frames is None:
+                try:
+                    rate = timing.positive_fraction(data.get("fps"), "project fps")
+                except timing.TimingError as exc:
+                    raise TimelineError(str(exc)) from exc
+                duration_frames = round(_IMAGE_SECONDS * rate)
+            clip["duration_frames"] = duration_frames
+        elif duration_frames is not None:
+            raise TimelineError(
+                f"duration_frames is only for still images; trim {rel} with "
+                f"source_in_frame and source_out_frame"
+            )
         if clip["start_frame"] is None:
             end = _track_end_frame(data, track_id)
             if end is None:
@@ -992,6 +1034,7 @@ def update_clip(
     source_out_frame: int | None = None,
     volume: float | None = None,
     label: str | None = None,
+    duration_frames: int | None = None,
 ) -> dict[str, Any]:
     """Apply placement changes to clip *clip_id* and return the updated clip.
 
@@ -1039,6 +1082,13 @@ def update_clip(
                 raise TimelineError(
                     f"unknown track {track!r} (see get_timeline_project)"
                 )
+        if duration_frames is not None:
+            if "duration_frames" not in clip:
+                raise TimelineError(
+                    f"clip {clip_id!r} is not a still image; trim it with "
+                    f"source_in_frame and source_out_frame"
+                )
+            changes["duration_frames"] = duration_frames
         candidate = {**clip, **changes}
         # A change may not break a transition; ones already broken do not
         # block it.
@@ -1079,6 +1129,42 @@ def remove_clip(name: str, clip_id: str) -> dict[str, Any]:
             ):
                 other.pop("transition", None)
         data["clips"].remove(clip)
+        save_project(data)
+    return clip
+
+
+def set_layout(
+    name: str, clip_id: str, changes: dict[str, Any], *, reset: bool = False
+) -> dict[str, Any]:
+    """Place clip *clip_id* in part of the frame and return it.
+
+    *changes* holds the fields of :mod:`.layout`; None leaves one unchanged.
+    *reset* first removes the stored layout, so without changes the clip fills
+    the frame again.
+    """
+    name = validate_project_name(name)
+    changes = {key: value for key, value in changes.items() if value is not None}
+    if not changes and not reset:
+        raise TimelineError("give at least one setting to change, or reset=true")
+    with _lock:
+        data = load_project(name)
+        clip = find_clip(data, clip_id)
+        if clip is None:
+            raise TimelineError(
+                f"clip {clip_id!r} is not in timeline project {name!r}"
+            )
+        if (find_track(data, clip.get("track")) or {}).get("kind") != "video":
+            raise TimelineError(
+                f"clip {clip_id!r} is on an audio track, so it has no picture "
+                f"to place"
+            )
+        if reset:
+            clip.pop("layout", None)
+        if changes:
+            try:
+                clip["layout"] = layouts.merge(clip.get("layout"), changes)
+            except ValueError as exc:
+                raise TimelineError(str(exc)) from exc
         save_project(data)
     return clip
 

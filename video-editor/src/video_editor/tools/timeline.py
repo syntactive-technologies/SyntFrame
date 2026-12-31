@@ -1,6 +1,6 @@
 """Timeline tools (M5.2): persistent, placed clip sequences (D-021, D-022).
 
-Ten tools manage timeline projects and build them into renders:
+Eleven tools manage timeline projects and build them into renders:
 
 * ``create_timeline_project`` — start a named project under ``projects/``
   with the two default tracks (D-022).
@@ -8,6 +8,7 @@ Ten tools manage timeline projects and build them into renders:
   render, D-020) on a track at a frame range, with a probe snapshot.
 * ``update_timeline_clip`` / ``remove_timeline_clip`` — edit or drop a
   clip's placement; changes are validated before anything is written.
+* ``set_timeline_clip_layout`` — place a clip in part of the frame.
 * ``set_timeline_transition`` — join two touching clips with a transition.
 * ``add_timeline_track`` — add another video or audio track.
 * ``build_timeline`` — validate the document, render the selected clips, in
@@ -95,7 +96,9 @@ def register(server: MCPServer) -> None:
             "<source_in_frame> (inclusive) and <source_out_frame> (exclusive, "
             "defaults to the end) trim the source in the source video's own "
             "frames, not timeline frames; audio-only media cannot take a "
-            "source trim. The source end is estimated from the probed "
+            "source trim. A still image (such as a PNG logo) shows for "
+            "<duration_frames> timeline frames (default: five seconds). "
+            "The source end is estimated from the probed "
             "duration. <volume> is playback volume (default 1.0). "
             "The clip is stored as a reference plus a probe snapshot — the "
             "media file is not moved or copied. Adding the same file twice is "
@@ -113,6 +116,7 @@ def register(server: MCPServer) -> None:
         source_in_frame: int | None = None,
         source_out_frame: int | None = None,
         volume: float | None = None,
+        duration_frames: int | None = None,
     ) -> dict[str, Any]:
         try:
             clip = timeline.add_clip(
@@ -124,6 +128,7 @@ def register(server: MCPServer) -> None:
                 source_in_frame=source_in_frame,
                 source_out_frame=source_out_frame,
                 volume=volume,
+                duration_frames=duration_frames,
             )
             data = timeline.load_project(name)
         except timeline.TimelineError as exc:
@@ -141,6 +146,7 @@ def register(server: MCPServer) -> None:
             "in timeline frames (project fps), while <source_in_frame> "
             "(inclusive) and <source_out_frame> (exclusive) are in the source "
             "video's own frames and do not apply to audio-only clips; "
+            "<duration_frames> sets how long a still image shows; "
             "<volume> sets playback volume; an empty <label> clears the label. The "
             "candidate placement is validated before anything is written, so a "
             "change that would overlap another clip or break track "
@@ -156,6 +162,7 @@ def register(server: MCPServer) -> None:
         source_out_frame: int | None = None,
         volume: float | None = None,
         label: str | None = None,
+        duration_frames: int | None = None,
     ) -> dict[str, Any]:
         try:
             clip = timeline.update_clip(
@@ -167,6 +174,7 @@ def register(server: MCPServer) -> None:
                 source_out_frame=source_out_frame,
                 volume=volume,
                 label=label,
+                duration_frames=duration_frames,
             )
             data = timeline.load_project(name)
         except timeline.TimelineError as exc:
@@ -195,6 +203,56 @@ def register(server: MCPServer) -> None:
             "clip": removed,
             "clip_count": len(data["clips"]),
         }
+
+    @server.tool(
+        name="set_timeline_clip_layout",
+        title="Set timeline clip layout",
+        description=(
+            "Place clip <clip_id> in part of the frame, for picture-in-"
+            "picture, split screens, or a logo; rendered by render_composite. "
+            "Clips on later video tracks are drawn on top, and the area "
+            "around a placed clip shows the tracks below. Sizes are fractions "
+            "of the frame. <position>: top-left, top, top-right, left, center "
+            "(default), right, bottom-left, bottom, bottom-right; or give "
+            "<x> and <y>, the left and top edge from 0 to 1. <width> is "
+            "0.01-1 (default 1, or 0.3 with a 0.02 margin when the clip first "
+            "goes to a corner). <height> is optional: without it the clip "
+            "keeps its shape. <margin> is the space to the frame edge, as a "
+            "fraction of the frame width. <fit> applies with a height: "
+            "'contain' (default) shows the whole clip, 'cover' fills the box "
+            "and crops. <opacity> is 0-1. Omitted settings stay as they are; "
+            "reset=true first goes back to the full frame. Example, split "
+            "screen: position='left' and position='right' on two video "
+            "tracks, both with width=0.5, height=1, fit='cover'."
+        ),
+    )
+    def set_timeline_clip_layout(
+        name: str,
+        clip_id: str,
+        position: str | None = None,
+        x: float | None = None,
+        y: float | None = None,
+        width: float | None = None,
+        height: float | None = None,
+        margin: float | None = None,
+        fit: str | None = None,
+        opacity: float | None = None,
+        reset: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            clip = timeline.set_layout(
+                name,
+                clip_id,
+                {
+                    "position": position, "x": x, "y": y, "width": width,
+                    "height": height, "margin": margin, "fit": fit,
+                    "opacity": opacity,
+                },
+                reset=reset,
+            )
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "clip": clip}
 
     @server.tool(
         name="set_timeline_transition",
@@ -320,6 +378,17 @@ def register(server: MCPServer) -> None:
                 raise ToolError(f"clip {clip_id!r} is not in timeline project {name!r}")
             clips.append(clip)
 
+        images = [clip["id"] for clip in clips if "duration_frames" in clip]
+        if images:
+            raise ToolError(
+                f"build_timeline cannot join still images ({', '.join(images)}); "
+                "use render_composite"
+            )
+        if any(clip.get("layout") for clip in clips):
+            warnings.append(
+                "build_timeline shows every clip in the full frame; use "
+                "render_composite to render layouts"
+            )
         if any(clip.get("transition") for clip in clips):
             warnings.append(
                 "build_timeline does not render transitions; use render_composite"

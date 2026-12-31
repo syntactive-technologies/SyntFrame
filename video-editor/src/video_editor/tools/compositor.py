@@ -81,6 +81,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import layout as layouts
 from .. import timeline, transitions
 from ..timeline import MIN_TRANSITION_FRAMES
 
@@ -175,6 +176,11 @@ class VideoLayer:
     # xfade name and overlap with the layer before it on the same track.
     transition: str | None = None
     transition_frames: int = 0
+    # Stored layout (video_editor.layout), or None to fill the frame.
+    layout: dict[str, Any] | None = None
+    still: bool = False
+    # Degrees FFmpeg turns the picture by when decoding, as phones store it.
+    rotation: int = 0
 
     @property
     def path(self) -> str:
@@ -323,6 +329,8 @@ class _ResolvedClip:
     transition: str | None = None  # xfade name
     fade_in_frames: int = 0
     fade_out_frames: int = 0
+    layout: dict[str, Any] | None = None
+    still: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -799,15 +807,24 @@ def _resolve_clip(
             raise ToolError(f"clip {clip_id!r} has an invalid audio stream summary")
         audio_stream = audio[0]  # first audio stream, per project convention
 
-    length = _timeline_length(
-        clip_id=clip_id,
-        source_in=source_in,
-        source_out=source_out,
-        duration=duration,
-        source_fps=source_fps,
-        has_video_stream=bool(video),
-        project_fps=_to_fraction(project_fps),
-    )
+    layout = clip.get("layout")
+    if layout is not None and (problem := layouts.check(layout)):
+        raise ToolError(f"clip {clip_id!r}: {problem}")
+    still = "duration_frames" in clip
+    if still:
+        length = _frame_field(clip, "duration_frames", clip_id, required=True)
+        if not length:
+            raise ToolError(f"clip {clip_id!r} has no duration_frames")
+    else:
+        length = _timeline_length(
+            clip_id=clip_id,
+            source_in=source_in,
+            source_out=source_out,
+            duration=duration,
+            source_fps=source_fps,
+            has_video_stream=bool(video),
+            project_fps=_to_fraction(project_fps),
+        )
     return _ResolvedClip(
         clip_id=clip_id,
         track_id=track_id,
@@ -822,6 +839,8 @@ def _resolve_clip(
         volume=volume,
         video_stream=video_stream,
         audio_stream=audio_stream,
+        layout=layout,
+        still=still,
     )
 
 
@@ -983,6 +1002,9 @@ def _to_video_layer(clip: _ResolvedClip, fps: float) -> VideoLayer:
         timeline_end_seconds=clip.end_frame / fps,
         transition=clip.transition,
         transition_frames=clip.fade_in_frames,
+        layout=clip.layout,
+        still=clip.still,
+        rotation=stream["rotation"] if _is_int(stream.get("rotation")) else 0,
     )
 
 
@@ -1133,8 +1155,14 @@ def plan_composite(
     if settings_width is not None and settings_height is not None:
         output_width, output_height = settings_width, settings_height
     else:
-        output_width = video_layers[0].source_width
-        output_height = video_layers[0].source_height
+        # An image such as a logo does not decide the size of the render.
+        reference = next((v for v in video_layers if not v.still), None)
+        if reference is not None:
+            output_width = reference.source_width
+            output_height = reference.source_height
+        else:
+            output_width = max(video_layers[0].source_width // 2 * 2, 2)
+            output_height = max(video_layers[0].source_height // 2 * 2, 2)
     sample_rate = (
         settings_sample_rate
         if settings_sample_rate is not None
