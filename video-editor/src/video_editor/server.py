@@ -32,6 +32,7 @@ from .tools import (
     overlay_video,
     registry,
     spotlight_video,
+    stabilize,
     timeline,
     wipe_video,
 )
@@ -75,7 +76,8 @@ SERVER_INSTRUCTIONS = (
     "resumes playback), or with annotate_video (one call freezes a frame, "
     "mutes its colours, draws a circle or arrow with an optional label, and "
     "resumes playback). "
-    "Clean up hiss and hum with reduce_noise. "
+    "Clean up hiss and hum with reduce_noise, and shaky footage with "
+    "stabilize_video. "
     "Find where to cut with find_cut_points (shot changes and pauses in the "
     "sound). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
@@ -125,6 +127,7 @@ def create_server() -> MCPServer:
     analysis.register(server)
     cut_points.register(server)
     noise.register(server)
+    stabilize.register(server)
     registry.register(server)
     timeline.register(server)
     composite.register(server)

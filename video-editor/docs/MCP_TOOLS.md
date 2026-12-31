@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 59 tools are **implemented** and registered by `create_server()`
+All 60 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 59 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video` (composition), `analyze_audio`, `find_cut_points`, `reduce_noise` (analysis and sound repair), `register_asset`, `list_assets`,
+`annotate_video` (composition), `analyze_audio`, `find_cut_points`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1172,6 +1172,33 @@ audio file. The noise is learned from a pause in the recording.
 **Errors:** no sound; no pause to learn from (pass `noise_start` and
 `noise_end`); no noticeable noise; values out of range; unsupported audio
 extension; output name invalid or already exists; FFmpeg failure.
+
+### `stabilize_video`
+
+Smooth out camera shake, for example in handheld footage. The picture is
+zoomed in slightly to hide the moving edges.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `smoothness` | number | `1` | How slowly the camera may still move, in seconds (0.1–5). Higher is steadier, but follows quick pans less well. |
+| `max_zoom` | number | `18` | Limit on the zoom, in percent (1–50). Strong shake needs more. |
+| `output_name` | string | `<stem>_stabilized.mp4` | Optional; bare filename in `output/`. |
+
+- Compare `shake_before` with `shake_after`. When something close to the lens
+  or moving fills the frame, stabilizing may not help; keep the original then.
+- Blur caused by the shake stays.
+- It takes longer than playing the video (much longer in 4K), so trim long
+  footage first. Add captions and other effects afterwards.
+- An odd width or height is trimmed by one pixel.
+
+**Returns:** the shared render result (see Conventions) plus `smoothness`,
+`max_zoom`, `shake_before`, and `shake_after`: how far the picture
+typically is from a smooth path (the average over half a second), in percent of
+its width. A steady pan counts as zero.
+
+**Errors:** no picture; values out of range; an FFmpeg build without the
+vid.stab filters; output name invalid or already exists; FFmpeg failure.
 
 ---
 

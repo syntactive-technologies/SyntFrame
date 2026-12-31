@@ -284,6 +284,9 @@ versioning follows semantic versioning once the first release is cut.
 - **Noise reduction:** `reduce_noise` removes steady noise such as hiss and hum
   from a video or audio file, using a pause in the recording to learn the
   noise. New tests: `tests/test_noise.py`. The tool count is now 59.
+- **Stabilization:** `stabilize_video` smooths out camera shake and reports the
+  shake before and after. New tests: `tests/test_stabilize.py`. The tool count
+  is now 60.
 
 ### Fixed
 - Files whose sound starts later than the picture: `analyze_audio`,
