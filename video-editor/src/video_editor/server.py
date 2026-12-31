@@ -26,6 +26,7 @@ from .tools import (
     cut_points,
     editing,
     effects,
+    green_screen,
     inspection,
     lut,
     noise,
@@ -78,6 +79,7 @@ SERVER_INSTRUCTIONS = (
     "resumes playback), or with annotate_video (one call freezes a frame, "
     "mutes its colours, draws a circle or arrow with an optional label, and "
     "resumes playback). "
+    "Replace a green or blue screen with replace_background. "
     "Clean up hiss and hum with reduce_noise, and shaky footage with "
     "stabilize_video. "
     "Find where to cut with find_cut_points (shot changes and pauses in the "
@@ -127,6 +129,7 @@ def create_server() -> MCPServer:
     wipe_video.register(server)
     spotlight_video.register(server)
     annotate_video.register(server)
+    green_screen.register(server)
     analysis.register(server)
     cut_points.register(server)
     noise.register(server)

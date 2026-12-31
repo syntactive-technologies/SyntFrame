@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 61 tools are **implemented** and registered by `create_server()`
+All 62 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 61 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video` (composition), `analyze_audio`, `find_cut_points`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
+`annotate_video`, `replace_background` (composition), `analyze_audio`, `find_cut_points`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1102,6 +1102,36 @@ overwrite (D-003).
 `time_seconds` negative or without a video frame; a parameter outside its
 range; unknown `marker` or `font`; a transparent `color`; `text` too long;
 output name invalid or already exists; FFmpeg failure.
+
+### `replace_background`
+
+Replace the green or blue screen behind a subject with another picture or
+video. The share of screen colour in every pixel is calculated and replaced by
+the same share of the background, so hair, soft edges, and glass keep their
+transparency and lose the coloured fringe.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | The video with the screen. Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `background` | string | *(required)* | An image or a video. It fills the frame (the edges may be cropped) and repeats when it is too short. Its sound is not used. |
+| `screen` | string | `auto` | `auto`, `green`, or `blue`. |
+| `tolerance` | number | `0.5` | 0–1. Raise it when parts of the screen stay visible; lower it when the subject becomes see-through or fine hair disappears. |
+| `output_name` | string | `<stem>_background.mp4` | Optional; bare filename in `output/`. |
+
+- The colour and brightness of the screen are measured in five frames. Uneven
+  light is fine for solid subjects, but see-through parts are only exact on an
+  evenly lit screen.
+- Things in the subject with the colour of the screen become see-through too.
+- Things beside the screen stay visible. Crop them off first with `crop_video`.
+- The sound, size, and frame rate of the input are kept. An odd width or height
+  is trimmed by one pixel.
+
+**Returns:** the shared render result (see Conventions) plus `background`,
+`screen` (`green` or `blue`), `screen_color`, and `tolerance`.
+
+**Errors:** no green or blue screen found (it must cover at least 5% of the
+picture); an input or background without a picture; values out of range; output
+name invalid or already exists; FFmpeg failure.
 
 ---
 

@@ -290,6 +290,9 @@ versioning follows semantic versioning once the first release is cut.
 - **LUT color grading:** `apply_lut` applies the look of a `.cube` file, with
   adjustable strength. `get_media_info` now reports `color_space` when the file
   states it. New tests: `tests/test_lut.py`. The tool count is now 61.
+- **Green screen:** `replace_background` replaces a green or blue screen with an
+  image or video, keeping hair and soft edges. New tests:
+  `tests/test_green_screen.py`. The tool count is now 62.
 
 ### Fixed
 - Files whose sound starts later than the picture: `analyze_audio`,
