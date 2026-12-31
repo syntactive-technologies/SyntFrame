@@ -293,7 +293,8 @@ def register(server: MCPServer) -> None:
             text_path = None
             if tmp_dir is not None:
                 text_path = tmp_dir / "label.txt"
-                # Lines end in CR: drawtext draws an LF as an empty box.
+                # One character per line break: drawtext renders a CRLF, which
+                # Windows would write, as a break plus a blank line.
                 text_path.write_text(
                     _wrap_text(text, _WRAP_CHARS), encoding="utf-8", newline="\r"
                 )
