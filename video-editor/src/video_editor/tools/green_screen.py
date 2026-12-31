@@ -211,10 +211,7 @@ def register(server: MCPServer) -> None:
         )
 
         video, back = summary["video"][0], back_summary["video"][0]
-        width, height = video["width"], video["height"]
-        if video.get("rotation", 0) % 180:
-            width, height = height, width
-        width, height = width // 2 * 2, height // 2 * 2
+        width, height = video["width"] // 2 * 2, video["height"] // 2 * 2
         rate = video.get("fps_rational") or "25"
 
         tmp_dir = _make_tmp_dir()

@@ -304,6 +304,11 @@ versioning follows semantic versioning once the first release is cut.
   `tests/test_timeline_layout.py`. The tool count is now 64.
 
 ### Fixed
+- Upright phone videos, which are stored sideways, keep their shape in
+  `render_composite`, `build_timeline`, `concatenate_videos`, `wipe_video`, and
+  `apply_pixelate`; `crop_video` and `blur_region` accept their whole area.
+  `get_media_info` reports the size as shown. New tests:
+  `tests/test_upright_video.py`.
 - `reverse_video` and `combine_effects` keep sound that stops before the picture
   in sync when reversing.
 - The crossfade of `wipe_video` no longer gets quieter halfway, and matches the

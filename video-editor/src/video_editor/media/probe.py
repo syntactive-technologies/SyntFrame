@@ -85,12 +85,16 @@ def _video_summary(stream: dict) -> dict[str, Any]:
     color_space = stream.get("color_space")
     if color_space not in (None, "unknown", "reserved"):
         summary["color_space"] = color_space
-    # Phones store upright video sideways; FFmpeg turns it when decoding, so
-    # width and height are swapped in every render.
+    # Phones store upright video sideways. FFmpeg turns it when decoding, so
+    # report the size as shown, which is what every render works with.
     for side_data in stream.get("side_data_list") or []:
         rotation = _to_int(side_data.get("rotation"))
         if rotation:
             summary["rotation"] = rotation
+            if rotation % 180:
+                summary["width"], summary["height"] = (
+                    summary["height"], summary["width"],
+                )
     return summary
 
 

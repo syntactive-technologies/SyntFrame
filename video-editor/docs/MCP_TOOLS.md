@@ -58,7 +58,8 @@ Probe one input media file with ffprobe and return a typed summary.
 
 **Returns:** `{path, size_bytes, format, video, audio, other_streams}` — the
 shared probe summary (see Conventions) plus the project-relative `path` and the
-file's `size_bytes`.
+file's `size_bytes`. Phones often store upright video sideways, with a
+`rotation`; `width` and `height` are the size as shown.
 
 **Errors:** path-safety violations; file not found; ffprobe failure (the message
 carries a tail of ffprobe's stderr); unparsable ffprobe JSON.

@@ -179,8 +179,6 @@ class VideoLayer:
     # Stored layout (video_editor.layout), or None to fill the frame.
     layout: dict[str, Any] | None = None
     still: bool = False
-    # Degrees FFmpeg turns the picture by when decoding, as phones store it.
-    rotation: int = 0
 
     @property
     def path(self) -> str:
@@ -1004,7 +1002,6 @@ def _to_video_layer(clip: _ResolvedClip, fps: float) -> VideoLayer:
         transition_frames=clip.fade_in_frames,
         layout=clip.layout,
         still=clip.still,
-        rotation=stream["rotation"] if _is_int(stream.get("rotation")) else 0,
     )
 
 
