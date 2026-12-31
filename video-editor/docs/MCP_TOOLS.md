@@ -796,17 +796,42 @@ Burn captions/subtitles into an input video with FFmpeg `drawtext`.
 | Param | Type | Notes |
 | --- | --- | --- |
 | `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
-| `captions` | object[] | List of caption objects: required `text` (non-empty string) and `start` plus either `end` or `duration` (seconds; `end` is clamped to the input's duration, `start` must be before it). Optional per caption: `preset` (`subtitle`/`lower_third`/`karaoke`/`news`/`minimal`; base styling that explicit fields override), `font` (installed font name like `arial`, `georgia bold`, `impact`, or a font file path; on Linux names are looked up with fontconfig, and the common Windows names fall back to the closest installed font), `size` (font height in px, 1–1000, default `64`), `color` (`#RRGGBB(AA)`, `0xRRGGBB(AA)`, or a named color; default white), `opacity` (text opacity 0–1, default `1`; needs a hex/`0x` `color`), `text_transform` (`none`/`upper`/`lower`/`title`, default `none`), `max_chars_per_line` (word-wrap at this width, 4–500), `outline_width` (0–20, default `3`), `outline_color` (default black), `box_color` (optional background box behind the text), `box_padding` (box padding in px, 0–100, default `12`; only with a box), `box_opacity` (0–1; makes the box semi-transparent, or adds a black scrim when `box_color` is absent; needs a hex/`0x` `box_color` to set alpha), `align` (`top`/`center`/`bottom`, default `bottom`), `halign` (`left`/`center`/`right`, default `center`), `offset_x`/`offset_y` (signed px shift, −1000–1000, default `0`), `margin_x`/`margin_y` (extra safe-margin px, 0–1000, default `0`), `bold`/`italic` (booleans, default `false`; fall back to the base font when it has no such variant), `shadow` (boolean, default `false`) with `shadow_color` (default black), `shadow_x`/`shadow_y` (−50–50, default `2`), `shadow_blur` (0–20, default `0`; approximated — FFmpeg `drawtext` shadows are hard-edged), `fade_in`/`fade_out` (seconds, 0 to the caption duration, default `0`), `slide_in`/`slide_out` (seconds, default `0`; horizontal, from the left in and to the right out) with `slide_distance` (px, 1–500, default `60`), and `rotation` (degrees, −180–180, default `0`; must be `0` — this FFmpeg build's drawtext has no rotation option). The `effects` key is reserved for a future release and is rejected today. |
+| `captions` | object[] | Required unless `subtitle_file` is given. List of caption objects: required `text` (non-empty string) and `start` plus either `end` or `duration` (seconds; `end` is clamped to the input's duration, `start` must be before it). Optional per caption: `preset` (`subtitle`/`lower_third`/`karaoke`/`news`/`minimal`; base styling that explicit fields override), `font` (installed font name like `arial`, `georgia bold`, `impact`, or a font file path; on Linux names are looked up with fontconfig, and the common Windows names fall back to the closest installed font), `size` (font height in px, 1–1000, default `64`), `color` (`#RRGGBB(AA)`, `0xRRGGBB(AA)`, or a named color; default white), `opacity` (text opacity 0–1, default `1`; needs a hex/`0x` `color`), `text_transform` (`none`/`upper`/`lower`/`title`, default `none`), `max_chars_per_line` (word-wrap at this width, 4–500), `outline_width` (0–20, default `3`), `outline_color` (default black), `box_color` (optional background box behind the text), `box_padding` (box padding in px, 0–100, default `12`; only with a box), `box_opacity` (0–1; makes the box semi-transparent, or adds a black scrim when `box_color` is absent; needs a hex/`0x` `box_color` to set alpha), `align` (`top`/`center`/`bottom`, default `bottom`), `halign` (`left`/`center`/`right`, default `center`), `offset_x`/`offset_y` (signed px shift, −1000–1000, default `0`), `margin_x`/`margin_y` (extra safe-margin px, 0–1000, default `0`), `bold`/`italic` (booleans, default `false`; fall back to the base font when it has no such variant), `shadow` (boolean, default `false`) with `shadow_color` (default black), `shadow_x`/`shadow_y` (−50–50, default `2`), `shadow_blur` (0–20, default `0`; approximated — FFmpeg `drawtext` shadows are hard-edged), `fade_in`/`fade_out` (seconds, 0 to the caption duration, default `0`), `slide_in`/`slide_out` (seconds, default `0`; horizontal, from the left in and to the right out) with `slide_distance` (px, 1–500, default `60`), and `rotation` (degrees, −180–180, default `0`; must be `0` — this FFmpeg build's drawtext has no rotation option). The `effects` key is reserved for a future release and is rejected today. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_captions.mp4` (D-015). |
+| `subtitle_file` | string | Optional; an `.srt` file under `input/footage/`, `input/resources/<category>/` (such as `other`), or `output/`. Can be combined with `captions`. |
+| `subtitle_style` | object | Optional, with `subtitle_file`; any of the caption fields above except `text`, `start`, `end`, and `duration`, applied to every subtitle. |
 
 Behavior: captions are burned in as `drawtext` overlays; re-encoded (libx264
 CRF 18 + AAC 192k); audio preserved; refuses to overwrite.
 
+**Subtitle files.** The times and texts come from the file:
+
+```json
+{
+  "input": "input/footage/interview.mp4",
+  "subtitle_file": "input/resources/other/interview.srt",
+  "subtitle_style": {"color": "yellow", "box_opacity": 0.5}
+}
+```
+
+- Without a `size` the text is 1/18 of the shorter side of the picture (60 px at
+  1080p), and lines that would not fit are wrapped. `max_chars_per_line` wraps
+  every subtitle at that width instead.
+- Subtitles that overlap in time are stacked. Formatting such as `<i>` and
+  `{\an8}` is removed.
+- Subtitles without text, or after the end of the video, are skipped and counted
+  in `subtitles_skipped`. Fades and slides are shortened for short subtitles.
+- Files can be UTF-8, UTF-16, or the older Western Windows encoding. Letters the
+  font does not have appear as empty boxes; choose a `font` that has them.
+
 **Returns:** the shared render result (see Conventions) plus `caption_count`;
 `end_clamped_to_duration` is added (`true`) when any caption `end` was clamped
-to the input's duration.
+to the input's duration. With a subtitle file, `subtitle_file` and
+`subtitles_skipped` are added.
 
-**Errors:** duration could not be probed; invalid caption shapes or timing (see
+**Errors:** duration could not be probed; neither `captions` nor
+`subtitle_file`; not an `.srt` file, or one with an unreadable time range (the
+message names the line); no subtitle inside the video; invalid caption shapes or timing (see
 above); output name invalid or already exists; FFmpeg failure.
 
 ---

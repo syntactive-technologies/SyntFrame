@@ -55,7 +55,7 @@ SERVER_INSTRUCTIONS = (
     "extract_thumbnail, preview_frames, apply_color, set_volume, fade, "
     "scale_video, crop_video, and apply_blur, apply_sharpen, or stack "
     "several effects in one render with combine_effects. Burn subtitles "
-    "with add_captions (per-caption font, "
+    "with add_captions (from an .srt file or written out, per-caption font, "
     "size, color, outline, box, alignment, offsets, margins, shadow, "
     "bold/italic, presets, fade/slide in-out, and word-wrap). "
     "Layer resources onto footage with compose_media (background music mixed "

@@ -72,7 +72,7 @@ def _video_summary(stream: dict) -> dict[str, Any]:
     rate = timing.parse_rate(stream.get("r_frame_rate")) or timing.parse_rate(
         stream.get("avg_frame_rate")
     )
-    return {
+    summary = {
         "index": stream.get("index"),
         "codec": stream.get("codec_name"),
         "width": stream.get("width"),
@@ -81,6 +81,13 @@ def _video_summary(stream: dict) -> dict[str, Any]:
         "fps_rational": timing.format_rate(rate) if rate else None,
         "pix_fmt": stream.get("pix_fmt"),
     }
+    # Phones store upright video sideways; FFmpeg turns it when decoding, so
+    # width and height are swapped in every render.
+    for side_data in stream.get("side_data_list") or []:
+        rotation = _to_int(side_data.get("rotation"))
+        if rotation:
+            summary["rotation"] = rotation
+    return summary
 
 
 def _audio_summary(stream: dict) -> dict[str, Any]:
