@@ -1,6 +1,7 @@
-"""Sound that starts later than the picture must stay in sync.
+"""Sound that does not cover the whole picture must stay in sync.
 
-The clip lasts 3 s and its sound plays from 1 s to the end. Every tool that
+The clips last 3 s. The sound of one plays from 1 s to the end, and that of the
+other stops at 2 s. Every tool that
 changes the timing of sound must keep it with the picture.
 """
 
@@ -14,6 +15,7 @@ from video_editor import project
 from video_editor.tools import runner
 
 LATE = "input/footage/___ls_late.mp4"
+EARLY = "input/footage/___ls_early.mp4"  # its sound stops early
 QUIET = "input/footage/___ls_quiet.mp4"
 
 
@@ -24,6 +26,10 @@ def clips(media) -> None:
     media.generate(
         [*picture, "-itsoffset", "1", "-f", "lavfi", "-i", "sine=440:d=2", *codecs],
         dest="footage", name="___ls_late.mp4", timeout=60,
+    )
+    media.generate(
+        [*picture, "-f", "lavfi", "-i", "sine=1760:d=2", *codecs],
+        dest="footage", name="___ls_early.mp4", timeout=60,
     )
     media.generate(
         [*picture, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3", *codecs],
@@ -81,6 +87,15 @@ def _heard(output: str) -> list[bool]:
             "combine_effects",
             {"input": LATE, "effects": [{"type": "reverse"}]},
             0.0, 2.0,
+        ),
+        ("reverse_video", {"input": EARLY}, 1.0, 3.0),
+        (
+            "combine_effects",
+            {
+                "input": EARLY,
+                "effects": [{"type": "speed", "factor": 2}, {"type": "reverse"}],
+            },
+            0.5, 1.5,
         ),
     ],
 )

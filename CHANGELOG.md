@@ -299,6 +299,10 @@ versioning follows semantic versioning once the first release is cut.
   New tests: `tests/test_timeline_transitions.py`. The tool count is now 63.
 
 ### Fixed
+- `reverse_video` and `combine_effects` keep sound that stops before the picture
+  in sync when reversing.
+- The crossfade of `wipe_video` no longer gets quieter halfway, and matches the
+  one of timeline transitions.
 - Sound that starts later than the picture stays in sync in `render_composite`,
   `build_timeline` (trimmed clips), `wipe_video`, `overlay_video`,
   `compose_media`, `set_speed`, `reverse_video`, and `combine_effects`. New

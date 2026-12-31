@@ -153,7 +153,10 @@ def _audio_chain(
         parts.append(f"adelay={delay_ms}:all=1")
     if fade is not None:
         kind, start, duration = fade
-        parts.append(f"afade=t={kind}:st={_fmt(start)}:d={_fmt(duration)}")
+        # qsin keeps the loudness of two different sounds even.
+        parts.append(
+            f"afade=t={kind}:st={_fmt(start)}:d={_fmt(duration)}:curve=qsin"
+        )
     return ",".join(parts) + f"[{label}]"
 
 

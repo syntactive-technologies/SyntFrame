@@ -297,6 +297,15 @@ def _check_speed_factor(name: str, value: Any) -> float:
     return factor
 
 
+def _whole_sound(duration: float | None) -> str:
+    """Filters that make the sound last as long as the file, for reversing.
+
+    Sound that stops before the picture would otherwise start too early.
+    """
+    pad = f",apad=whole_dur={duration:.6f}" if duration else ""
+    return _SOUND_FROM_START + pad
+
+
 def _atempo_chain(factor: float) -> list[str]:
     """Decompose *factor* into atempo stages, each within [0.5, 2.0]
     (atempo's range); an identity remainder is dropped."""
@@ -2066,7 +2075,8 @@ def register(server: MCPServer) -> None:
             "-map", "0:v:0", "-map", "0:a:0?",
         ]
         if has_audio:
-            argv += ["-af", f"{_SOUND_FROM_START},areverse"]
+            duration = summary["format"].get("duration_seconds")
+            argv += ["-af", f"{_whole_sound(duration)},areverse"]
         argv += [
             *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
             *_AUDIO_ARGS, *_FASTSTART,
@@ -2307,7 +2317,10 @@ def register(server: MCPServer) -> None:
         else:
             argv += ["-c:v", "copy"]
         if audio_filters and {"speed", "reverse"} & set(applied):
-            audio_filters.insert(0, _SOUND_FROM_START)
+            audio_filters.insert(
+                0,
+                _whole_sound(duration) if "reverse" in applied else _SOUND_FROM_START,
+            )
         if audio_filters:
             argv += ["-af", ",".join(audio_filters), *_AUDIO_ARGS]
         argv += [* _FASTSTART, str(out_path)]
