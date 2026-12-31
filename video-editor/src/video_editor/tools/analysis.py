@@ -70,6 +70,9 @@ def _decode_to_pcm(source: Path) -> Path:
             "-y",
             "-i", str(source),
             "-vn",  # drop video; audio only
+            # Silence where the file has no sound yet, so that a position in
+            # the PCM is the same time in the file.
+            "-af", "aresample=async=1:first_pts=0",
             "-ac", "1",  # mono
             "-ar", str(audio_analysis.ANALYSIS_SAMPLE_RATE),
             "-f", "s16le",

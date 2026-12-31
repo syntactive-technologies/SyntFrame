@@ -281,8 +281,13 @@ versioning follows semantic versioning once the first release is cut.
   with one optional `subtitle_style` for all its lines. `get_media_info` now
   reports the `rotation` of video that is stored sideways. New tests:
   `tests/test_subtitles.py`.
+- **Noise reduction:** `reduce_noise` removes steady noise such as hiss and hum
+  from a video or audio file, using a pause in the recording to learn the
+  noise. New tests: `tests/test_noise.py`. The tool count is now 59.
 
 ### Fixed
+- Files whose sound starts later than the picture: `analyze_audio`,
+  `find_cut_points`, and `music.duck_db` were early by that delay.
 
 - Renders that never finished on FFmpeg 9.1 (the version CI installs on
   Windows). The shared audio settings now select the `twoloop` AAC coder,

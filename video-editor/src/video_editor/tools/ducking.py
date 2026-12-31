@@ -38,6 +38,11 @@ def find_sound(source: Path, bridge: float = _BRIDGE) -> list[tuple[float, float
 
     Pauses of up to *bridge* seconds count as part of the sound.
     """
+    return loud_ranges(window_powers(source), bridge)
+
+
+def window_powers(source: Path) -> list[float]:
+    """Power of every :data:`WINDOW` seconds of *source*; 1.0 is full scale."""
     pcm_path = _decode_to_pcm(source)
     try:
         samples = _read_pcm(pcm_path)
@@ -48,10 +53,10 @@ def find_sound(source: Path, bridge: float = _BRIDGE) -> list[tuple[float, float
     for offset in range(0, len(samples), size):
         window = samples[offset:offset + size]
         powers.append(sum(map(mul, window, window)) / len(window) / 32768**2)
-    return _loud_ranges(powers, bridge)
+    return powers
 
 
-def _loud_ranges(
+def loud_ranges(
     powers: list[float], bridge: float = _BRIDGE
 ) -> list[tuple[float, float]]:
     """Merge the windows that are loud enough into (start, end) seconds."""
