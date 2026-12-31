@@ -267,6 +267,10 @@ versioning follows semantic versioning once the first release is cut.
   in one call and one render. Audio is silent during the freeze and stays in
   sync. New tests: `tests/test_spotlight_video.py`. The documented tool count
   is corrected to 56; it had missed earlier additions.
+- **Annotation tool:** `annotate_video` freezes a frame, mutes its colours,
+  draws an animated circle or arrow with an optional label, and resumes
+  playback, in one call. The freeze logic it shares with `spotlight_video`
+  moved to `tools/freeze.py`. New tests: `tests/test_annotate_video.py`.
 
 ### Fixed
 

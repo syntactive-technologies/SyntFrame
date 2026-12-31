@@ -9,7 +9,7 @@ shell commands.
 
 ## Feature highlights
 
-- **56 tools across 9 groups**: inspection, editing, effects, outputs,
+- **57 tools across 9 groups**: inspection, editing, effects, outputs,
   captions, composition, audio analysis, asset provenance, and timeline
   projects.
 - **Non-destructive by design**: input files are never modified or moved,
@@ -167,7 +167,7 @@ the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**56 tools** are implemented. Full specifications (parameters, returns,
+**57 tools** are implemented. Full specifications (parameters, returns,
   errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
 Groups, in registration order:
 
@@ -236,6 +236,7 @@ Groups, in registration order:
 | `compose_media` | Layer background music, sound effects, and image overlays in one render |
 | `overlay_video` | Picture-in-picture: one video on another (position, size, timing, audio mode) |
 | `spotlight_video` | Freeze a frame, dim all but one detail, zoom to it and back, resume playback |
+| `annotate_video` | Freeze a frame, mute its colours, draw a circle or arrow with a label, resume playback |
 
 **Audio analysis**
 
@@ -300,7 +301,7 @@ Groups, in registration order:
 
 - All planned tool milestones have been delivered; the latest is M5.4
   (timeline correctness & frame semantics, on top of the D-026 effects set).
-- **56 tools** registered across 9 groups.
+- **57 tools** registered across 9 groups.
 - Test suite: **verification run pending** for the D-026 additions and the
   M5.4 tests (previous baseline: 323 passed, 1 skipped; the new tests in
   `video-editor/tests/test_new_effects.py` and

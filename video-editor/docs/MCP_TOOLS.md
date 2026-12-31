@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 56 tools are **implemented** and registered by `create_server()`
+All 57 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -11,7 +11,8 @@ All 56 tools are **implemented** and registered by `create_server()`
 `apply_gamma`, `apply_pixelate`, `reverse_video`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
-`wipe_video`, `spotlight_video` (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
+`wipe_video`, `spotlight_video`,
+`annotate_video` (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -976,6 +977,58 @@ frames), `zoom`, `zoom_in_duration`, `zoom_out_duration`, `dim_strength`, and
 range; unknown `shape`; `highlight_height` with a circle; a highlight that
 does not fit at full zoom; zoom phases longer than the freeze; output name
 invalid or already exists; FFmpeg failure.
+
+### `annotate_video`
+
+Point something out on a freeze-frame, in one call: the video plays to
+`time_seconds`, that frame freezes and its colours are muted, a circle or
+arrow is drawn onto it, an optional label appears, and playback resumes from
+the same source frame. The output is `freeze_duration` longer than the input;
+footage outside the freeze keeps its frames and timing. To dim and zoom
+instead, use `spotlight_video`.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` and have a video stream. |
+| `time_seconds` | number | *(required)* | When the freeze begins; `>= 0` and before the end of the video. Snapped to the nearest frame. |
+| `x`, `y` | number | *(required)* | The point to mark as fractions of the frame, `0`-`1` (`0,0` is top left). |
+| `text` | string | *(none)* | Label, up to 100 characters, wrapped at 24 per line. |
+| `marker` | string | `circle` | `circle` (around the point) or `arrow` (to the point). |
+| `marker_size` | number | `0.25` | Circle diameter or arrow length as a fraction of the frame's **shorter side**, `0.05`-`0.8`. |
+| `color` | string | `#FF3B30` | Marker colour: `#RRGGBB` or a named colour. |
+| `saturation` | number | `0.5` | Colour left in the frozen picture: `0` is grayscale, `1` unchanged. |
+| `freeze_duration` | number | `3.0` | Seconds added; `> 0`, `<= 60`, and at least 3 frames. Rounded to whole frames. |
+| `font` | string | Arial | Label font: a name or font file path, as in `add_captions`. Without Arial (for example on Linux) FFmpeg picks a default. |
+| `output_name` | string | `<input stem>_annotated.mp4` | Optional; bare filename in `output/` (D-015). |
+
+Example, with an arrow and a label:
+
+```json
+{
+  "input": "input/footage/interview.mp4",
+  "time_seconds": 12,
+  "x": 0.62,
+  "y": 0.71,
+  "marker": "arrow",
+  "text": "Still wearing the watch"
+}
+```
+
+Behavior: the marker takes 30% of the freeze to draw, at most 0.8 s, and the
+label follows. Everything fades out before playback resumes. The arrow comes
+from the side with the most room. The label sits at the arrow's tail, or below
+a circle in the upper half of the frame and above one in the lower half, and
+is kept inside the frame. Audio is handled as in `spotlight_video`. Refuses to
+overwrite (D-003).
+
+**Returns:** the shared render result (see Conventions) plus `freeze_start`,
+`freeze_end`, `freeze_duration`, `marker`, `x`, `y`, `marker_size`, `color`,
+`saturation`, and `text`.
+
+**Errors:** no video stream; frame rate, size or duration could not be probed;
+`time_seconds` negative or without a video frame; a parameter outside its
+range; unknown `marker` or `font`; a transparent `color`; `text` too long;
+output name invalid or already exists; FFmpeg failure.
 
 ---
 
