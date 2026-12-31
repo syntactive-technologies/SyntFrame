@@ -63,6 +63,12 @@ Layers joined by transitions are first combined into one picture with
 the outgoing layer runs out, so that layer is held on its last frame up to
 its planned length.
 
+A layer with a layout, or a still image, is scaled to its own size instead of
+being padded with black, and keeps its transparency, so the layers below show
+around it. In a transition between such layers, colours are multiplied by
+their transparency during ``xfade``: mixing them with the black behind
+transparent pixels would make them darker halfway.
+
 All timing values are derived from integer frames with
 :class:`fractions.Fraction` (seconds only at emission, rounded to six
 decimal places), so identical plans produce byte-identical graphs.
@@ -77,6 +83,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import layout as layouts
 from .. import transitions
 from .compositor import BackgroundSpec, CompositePlan, VideoLayer
 
@@ -196,6 +203,8 @@ def _validate_layer(layer: Any, *, total_frames: int) -> VideoLayer:
         what=f"clip {layer.clip_id!r} transition_frames",
         minimum=0,
     )
+    if layer.layout is not None and (problem := layouts.check(layer.layout)):
+        raise ToolError(f"clip {layer.clip_id!r}: {problem}")
     names = {
         transitions.resolve(name, direction)[0]
         for name in transitions.TRANSITIONS
@@ -326,23 +335,107 @@ def _layer_chain(
     )
 
 
+def _is_placed(layer: VideoLayer) -> bool:
+    """True when the layer does not simply cover the whole frame."""
+    return layer.layout is not None or layer.still
+
+
+def _layer_box(layer: VideoLayer, *, width: int, height: int) -> layouts.Box:
+    if not _is_placed(layer):
+        return layouts.Box(0, 0, width, height, cover=False)
+    source = (layer.source_width, layer.source_height)
+    if layer.rotation % 180:
+        source = source[::-1]
+    return layouts.place(layer.layout, source=source, canvas=(width, height))
+
+
+def _placed_chain(
+    layer: VideoLayer,
+    *,
+    project_fps: float,
+    width: int,
+    height: int,
+    label: str,
+    offset_frames: int,
+    hold: bool = False,
+    frame: layouts.Box | None = None,
+) -> str:
+    """Scale one layer to its place, keeping its transparency.
+
+    *width* and *height* are those of the output. With *frame*, the layer is
+    put in a transparent picture of that part of the output.
+    """
+    box = _layer_box(layer, width=width, height=height)
+    trim_spec = f"start={_format_seconds(layer.source_in_frame, layer.source_fps)}"
+    if layer.source_out_frame is not None:
+        trim_spec += f":end={_format_seconds(layer.source_out_frame, layer.source_fps)}"
+    offset = _format_seconds(offset_frames, project_fps)
+    scale = f"scale={box.width}:{box.height}"
+    if box.cover:
+        scale += ":force_original_aspect_ratio=increase"
+    if layer.still:
+        # Players read HD video as BT.709; FFmpeg would write BT.601.
+        hd = max(width, height) >= 1280 or min(width, height) > 576
+        scale += f":out_color_matrix={'bt709' if hd else 'bt601'}:out_range=tv"
+    steps = [
+        f"[{layer.input_index}:v]trim={trim_spec}",
+        f"setpts=PTS-STARTPTS+{offset}/TB",
+        f"fps={_format_fps(project_fps)}",
+        "format=yuva420p" if not layer.still else "null",
+        scale,
+    ]
+    if box.cover:
+        steps.append(f"crop={box.width}:{box.height}")
+    steps += ["setsar=1", "format=yuva420p"]
+    opacity = 1.0 if layer.layout is None else layer.layout["opacity"]
+    if opacity < 1:
+        steps.append(f"lutyuv=a=val*{opacity:.4f}")
+    if frame is not None:
+        steps.append(
+            f"pad={frame.width}:{frame.height}:{box.x - frame.x}:{box.y - frame.y}"
+            ":color=black@0"
+        )
+        steps.append("premultiply=inplace=1")
+    if hold or layer.still:
+        # A still image is a single frame, repeated for the length of the clip.
+        length = layer.timeline_end_frame - layer.timeline_start_frame
+        steps.append(f"tpad=stop={length}:stop_mode=clone")
+        steps.append(f"trim=end_frame={length}")
+    return ",".join(steps) + f"[{label}]"
+
+
 def _joined_chain(
     group: list[VideoLayer], *, project_fps: float, width: int, height: int, label: str
-) -> list[str]:
-    """Combine layers joined by transitions into one placed picture."""
+) -> tuple[list[str], int, int]:
+    """Combine layers joined by transitions into one placed picture.
+
+    Returns the filters and where the picture goes.
+    """
     first = group[0]
-    parts = [
-        _layer_chain(
-            layer,
-            project_fps=project_fps,
-            width=width,
-            height=height,
-            label=f"{label}_{index}",
-            offset_frames=0,
-            hold=index < len(group) - 1,
-        )
-        for index, layer in enumerate(group)
-    ]
+    placed = any(_is_placed(layer) for layer in group)
+    # Layers in the same place keep the transition inside that place.
+    boxes = {_layer_box(layer, width=width, height=height) for layer in group}
+    if len({(box.x, box.y, box.width, box.height) for box in boxes}) == 1:
+        frame = boxes.pop()
+    else:
+        frame = layouts.Box(0, 0, width, height, cover=False)
+    parts = []
+    for index, layer in enumerate(group):
+        arguments: dict[str, Any] = {
+            "project_fps": project_fps,
+            "width": width,
+            "height": height,
+            "label": f"{label}_{index}",
+            "offset_frames": 0,
+            "hold": index < len(group) - 1,
+        }
+        if _is_placed(layer):
+            parts.append(_placed_chain(layer, **arguments, frame=frame))
+        else:
+            chain = _layer_chain(layer, **arguments)
+            if placed:
+                chain = chain.replace("format=yuv420p", "format=yuva420p")
+            parts.append(chain)
     previous = f"{label}_0"
     for index, layer in enumerate(group[1:], start=1):
         start = layer.timeline_start_frame - first.timeline_start_frame
@@ -354,8 +447,9 @@ def _joined_chain(
         )
         previous = joined
     offset = _format_seconds(first.timeline_start_frame, project_fps)
-    parts.append(f"[{previous}]setpts=PTS+{offset}/TB[{label}]")
-    return parts
+    restore = "unpremultiply=inplace=1," if placed else ""
+    parts.append(f"[{previous}]{restore}setpts=PTS+{offset}/TB[{label}]")
+    return parts, frame.x, frame.y
 
 
 def build_video_filter_graph(plan: CompositePlan) -> str:
@@ -392,7 +486,21 @@ def build_video_filter_graph(plan: CompositePlan) -> str:
     previous = "canvas"
     for position, group in enumerate(groups):
         layer_label = f"v{position}"
-        if len(group) == 1:
+        x = y = 0
+        if len(group) == 1 and _is_placed(group[0]):
+            box = _layer_box(group[0], width=width, height=height)
+            x, y = box.x, box.y
+            parts.append(
+                _placed_chain(
+                    group[0],
+                    project_fps=project_fps,
+                    width=width,
+                    height=height,
+                    label=layer_label,
+                    offset_frames=group[0].timeline_start_frame,
+                )
+            )
+        elif len(group) == 1:
             parts.append(
                 _layer_chain(
                     group[0],
@@ -404,20 +512,19 @@ def build_video_filter_graph(plan: CompositePlan) -> str:
                 )
             )
         else:
-            parts.extend(
-                _joined_chain(
-                    group,
-                    project_fps=project_fps,
-                    width=width,
-                    height=height,
-                    label=layer_label,
-                )
+            chains, x, y = _joined_chain(
+                group,
+                project_fps=project_fps,
+                width=width,
+                height=height,
+                label=layer_label,
             )
+            parts.extend(chains)
         start = _format_seconds(group[0].timeline_start_frame, project_fps)
         end = _format_seconds(group[-1].timeline_end_frame, project_fps)
         output_label = "vout" if position == len(groups) - 1 else f"comp{position}"
         parts.append(
-            f"[{previous}][{layer_label}]overlay=x=0:y=0"
+            f"[{previous}][{layer_label}]overlay=x={x}:y={y}"
             f":eof_action=pass:shortest=0"
             f":enable='between(t,{start},{end})'[{output_label}]"
         )

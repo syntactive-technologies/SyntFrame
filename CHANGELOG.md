@@ -297,6 +297,11 @@ versioning follows semantic versioning once the first release is cut.
   one on its track, with the same transitions as `wipe_video` and a sound
   crossfade; `render_composite` renders them. Existing projects are unchanged.
   New tests: `tests/test_timeline_transitions.py`. The tool count is now 63.
+- **Timeline layouts:** `set_timeline_clip_layout` places a clip in part of the
+  frame, with its own size and opacity, for picture-in-picture and split
+  screens. Timeline projects also accept still images, such as a logo, with
+  `duration_frames`. Clips without a layout render as before. New tests:
+  `tests/test_timeline_layout.py`. The tool count is now 64.
 
 ### Fixed
 - Sound that starts later than the picture stays in sync in `render_composite`,
