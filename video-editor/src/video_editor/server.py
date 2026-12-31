@@ -28,6 +28,7 @@ from .tools import (
     outputs,
     overlay_video,
     registry,
+    spotlight_video,
     timeline,
     wipe_video,
 )
@@ -65,6 +66,9 @@ SERVER_INSTRUCTIONS = (
     "with left_to_right/right_to_left/top_to_bottom/bottom_to_top direction, "
     "or direction-independent fade, dissolve, fadeblack, fadewhite, fadegrays; "
     "configurable duration, mix/outgoing/incoming/none audio handling). "
+    "Draw attention to a detail with spotlight_video (one call freezes a "
+    "frame, dims all but a circle or rectangle, zooms to it and back, and "
+    "resumes playback). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
     "and loudness profile of any input's audio track) to plan cuts to the beat. "
     "Track provenance with the asset registry: register_asset links a file to "
@@ -107,6 +111,7 @@ def create_server() -> MCPServer:
     compose_media.register(server)
     overlay_video.register(server)
     wipe_video.register(server)
+    spotlight_video.register(server)
     analysis.register(server)
     registry.register(server)
     timeline.register(server)

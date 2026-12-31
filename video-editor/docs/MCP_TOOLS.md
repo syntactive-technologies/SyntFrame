@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 50 tools are **implemented** and registered by `create_server()`
+All 56 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -11,7 +11,7 @@ All 50 tools are **implemented** and registered by `create_server()`
 `apply_gamma`, `apply_pixelate`, `reverse_video`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
-`wipe_video` (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
+`wipe_video`, `spotlight_video` (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -918,6 +918,64 @@ input; outgoing resolution or frame rate could not be probed; `audio_mode`
 `outgoing` on an outgoing clip without an audio stream, or `incoming` on an
 incoming clip without one; output name invalid or already exists; FFmpeg
 failure.
+
+### `spotlight_video`
+
+Draw the viewer's attention to a detail, documentary style, in one call: the
+video plays to `time_seconds`, that frame freezes, everything except a circle
+or rectangle is dimmed, the picture slowly zooms towards the detail and back
+out, and playback resumes from the same source frame. The output is
+`freeze_duration` longer than the input; footage outside the freeze keeps its
+frames and timing.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` and have a video stream. |
+| `time_seconds` | number | *(required)* | When the freeze begins; `>= 0` and before the end of the video. Snapped to the nearest frame. |
+| `x`, `y` | number | *(required)* | Centre of the detail as fractions of the frame, `0`-`1` (`0,0` is top left). |
+| `shape` | string | `circle` | `circle` or `rectangle`. |
+| `highlight_width` | number | `0.25` | Circle: diameter as a fraction of the frame's **shorter side**. Rectangle: fraction of the frame width. |
+| `highlight_height` | number | same as `highlight_width` | Rectangle only: fraction of the frame height. Rejected for a circle. |
+| `dim_strength` | number | `0.65` | `0` (no dimming) to `1` (black) outside the highlight. |
+| `zoom` | number | `2.0` | `1` (no zoom) to `5`. The highlight must still fit at full zoom: `size * zoom <= 1`. |
+| `freeze_duration` | number | `4.0` | Seconds added; `> 0`, `<= 60`, and at least 3 frames. Rounded to whole frames. |
+| `zoom_in_duration` | number | 40% of the freeze | Must fit in the freeze together with `zoom_out_duration`; the time left is held at full zoom. |
+| `zoom_out_duration` | number | 40% of the freeze | As above. |
+| `output_name` | string | `<input stem>_spotlight.mp4` | Optional; bare filename in `output/` (D-015). |
+
+Example: "at 12 seconds, freeze the frame, highlight the watch on the person's
+wrist, zoom in, then return to normal playback". Run `extract_thumbnail` at
+`time_seconds: 12` to find the watch, then:
+
+```json
+{
+  "input": "input/footage/interview.mp4",
+  "time_seconds": 12,
+  "x": 0.62,
+  "y": 0.71,
+  "highlight_width": 0.2,
+  "zoom": 2.5
+}
+```
+
+Behavior: at full zoom the detail is centred, or as near as the frame edge
+allows. The dimming fades in and out with the zoom (at most 0.5 s each way).
+Audio is silent during the freeze and resumes from the same source moment,
+with 10 ms fades at both cuts to avoid clicks; an input without audio stays
+without audio. Refuses to overwrite (D-003). Variable-frame-rate input is
+converted to a constant rate, and a circle appears oval on video with
+non-square pixels.
+
+**Returns:** the shared render result (see Conventions) plus `freeze_start`,
+`freeze_end` and `freeze_duration` (seconds in the output, after snapping to
+frames), `zoom`, `zoom_in_duration`, `zoom_out_duration`, `dim_strength`, and
+`highlight` (`shape`, `x`, `y`, `width`, `height`).
+
+**Errors:** no video stream; frame rate or duration could not be probed;
+`time_seconds` negative or without a video frame; a parameter outside its
+range; unknown `shape`; `highlight_height` with a circle; a highlight that
+does not fit at full zoom; zoom phases longer than the freeze; output name
+invalid or already exists; FFmpeg failure.
 
 ---
 

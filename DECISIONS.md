@@ -599,3 +599,19 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   and trim errors that block a build until the clip is updated. The source
   bound is an estimate for VFR media and files with audio tails. Builds still
   concatenate clips; honoring placement is the compositor's job.
+
+## D-028 — The spotlight effect is one tool, zoomed with `perspective`
+
+- **Context:** highlighting a detail takes a freeze, a mask, two zooms and an
+  audio gap. Coordinating those as separate tools would leave the timing to
+  the agent. D-026 deferred `zoompan` to a later decision.
+- **Decision:** `spotlight_video` renders the complete effect, including the
+  return to playback, in one FFmpeg call. It zooms with `perspective`
+  (evaluated per frame), not `zoompan`: `zoompan` rounds the crop to whole
+  pixels, measured at up to 0.75 px of error per frame in a slow zoom, where
+  `perspective` had none. Cuts are made on whole frames, and geometry uses
+  FFmpeg's `W`/`H` so rotated files work.
+- **Consequences:** needs an FFmpeg build with the GPL `perspective` filter
+  (the pinned full build qualifies). There is no general keyframe or
+  animation framework, and the tool is not available inside
+  `combine_effects` or timeline projects.

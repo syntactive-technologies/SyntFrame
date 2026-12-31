@@ -162,6 +162,7 @@ Keep this endpoint on loopback for local testing. Do not expose it directly to t
 5. `overlay_video` — overlay a second video (e.g. a facecam) in a corner, if needed.
    `wipe_video` — join two clips with a moving wipe boundary (before/after
    reveal), if needed.
+   `spotlight_video` — freeze, highlight and zoom to a detail, if needed.
 6. `list_output_files` / `get_output_info` — verify the result.
 7. `get_project_status` — check project state and FFmpeg availability.
 
