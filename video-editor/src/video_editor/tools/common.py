@@ -26,6 +26,11 @@ from ..media import probe as probe_mod
 # Shared re-encode profile for every render (D-013): H.264 + AAC in an MP4
 # container with faststart for streaming.
 _VIDEO_ARGS = ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]
+# Puts silence before sound that starts later than the picture. Needed before
+# any filter that resets timestamps or changes the timing of the sound, which
+# would otherwise lose or misplace that delay.
+_SOUND_FROM_START = "aresample=async=1:first_pts=0"
+
 # FFmpeg 9.1 made "nmr" the default AAC coder, and it can loop forever at 192k
 # when sound follows silence. "twoloop" was the default before that.
 _AUDIO_ARGS = ["-c:a", "aac", "-b:a", "192k", "-aac_coder", "twoloop"]
@@ -331,7 +336,9 @@ def _concat_reencode(
             if end_s is not None:
                 trim_spec += f":end={end_s:.6f}"
             v_trim = f"trim={trim_spec},setpts=PTS-STARTPTS,"
-            a_trim = f"atrim={trim_spec},asetpts=PTS-STARTPTS,"
+            a_trim = (
+                f"{_SOUND_FROM_START},atrim={trim_spec},asetpts=PTS-STARTPTS,"
+            )
         else:
             v_trim = ""
             a_trim = ""

@@ -35,6 +35,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
+    _SOUND_FROM_START,
     _VIDEO_ARGS,
     _probe_summary,
     _rel,
@@ -305,17 +306,19 @@ def register(server: MCPServer) -> None:
         if audio_mode == "mix":
             sources: list[str] = []
             if bg_audio:
-                sources.append("[0:a]")
+                filters.append(f"[0:a]{_SOUND_FROM_START}[bgaud]")
+                sources.append("[bgaud]")
             if ov_audio:
                 delay_ms = int(round(start * 1000))
                 filters.append(
-                    f"[1:a]atrim=0:{window:.3f},asetpts=PTS-STARTPTS,"
+                    f"[1:a]{_SOUND_FROM_START},"
+                    f"atrim=0:{window:.3f},asetpts=PTS-STARTPTS,"
                     f"adelay={delay_ms}:all=1[ovaud]"
                 )
                 sources.append("[ovaud]")
             if len(sources) == 2:
                 filters.append(
-                    "[0:a][ovaud]amix=inputs=2:duration=longest:normalize=0[amixed]"
+                    "[bgaud][ovaud]amix=inputs=2:duration=longest:normalize=0[amixed]"
                 )
                 final_audio = "[amixed]"
             elif sources:
@@ -323,7 +326,8 @@ def register(server: MCPServer) -> None:
         elif audio_mode == "overlay":
             delay_ms = int(round(start * 1000))
             filters.append(
-                f"[1:a]atrim=0:{window:.3f},asetpts=PTS-STARTPTS,"
+                f"[1:a]{_SOUND_FROM_START},"
+                    f"atrim=0:{window:.3f},asetpts=PTS-STARTPTS,"
                 f"adelay={delay_ms}:all=1[aout]"
             )
             final_audio = "[aout]"

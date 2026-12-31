@@ -27,6 +27,9 @@ import pytest
 from video_editor import project
 from video_editor.media import probe as probe_mod
 
+# Keeps sound that starts later than the picture in sync.
+SYNC = "aresample=async=1:first_pts=0"
+
 FIXTURE_A = "___fxn_a.mp4"  # 2 s, 320x240@25, 440 Hz sine (audio+video)
 FIXTURE_C = "___fxn_c.mp4"  # 2 s, 320x240@25, video only (no audio)
 FIXTURE_A_POSIX = f"input/footage/{FIXTURE_A}"
@@ -183,7 +186,7 @@ def test_speed_double_argv(call, clips, tmp_path) -> None:
         tmp_path,
     )
     assert "setpts=PTS/2" in _vf(argv), _vf(argv)
-    assert _af(argv) == "atempo=2", _af(argv)
+    assert _af(argv) == f"{SYNC},atempo=2", _af(argv)
 
 
 def test_speed_half(call, clips, tmp_path) -> None:
@@ -195,7 +198,7 @@ def test_speed_half(call, clips, tmp_path) -> None:
     )
     assert 3.6 <= _duration(payload) <= 4.4, _duration(payload)
     assert "setpts=PTS/0.5" in _vf(argv), _vf(argv)
-    assert _af(argv) == "atempo=0.5", _af(argv)
+    assert _af(argv) == f"{SYNC},atempo=0.5", _af(argv)
 
 
 def test_speed_eight_uses_atempo_chain(call, clips, tmp_path) -> None:
@@ -208,7 +211,7 @@ def test_speed_eight_uses_atempo_chain(call, clips, tmp_path) -> None:
     )
     assert payload["factor"] == 8.0
     assert "setpts=PTS/8" in _vf(argv), _vf(argv)
-    assert _af(argv) == "atempo=2,atempo=2,atempo=2", _af(argv)
+    assert _af(argv) == f"{SYNC},atempo=2,atempo=2,atempo=2", _af(argv)
 
 
 def test_speed_identity_is_plain_reencode(call, clips, tmp_path) -> None:
@@ -895,7 +898,7 @@ def test_reverse_defaults(call, clips, tmp_path) -> None:
         and payload["output_size_bytes"] > 0
     ), json.dumps(payload)
     assert _vf(argv) == "reverse", _vf(argv)
-    assert _af(argv) == "areverse", _af(argv)
+    assert _af(argv) == f"{SYNC},areverse", _af(argv)
     summary = probe_out(OUT_REVERSE_DEFAULT)
     assert bool(summary["audio"]), json.dumps(summary)
     assert 1.5 < _duration(payload) < 2.5, json.dumps(payload)
@@ -1125,7 +1128,7 @@ def test_combine_d026_types(call, clips, tmp_path) -> None:
     ), vf
     assert "scale=20:15:flags=neighbor" in vf, vf
     assert vf.endswith(",reverse"), vf
-    assert _af(argv) == "areverse", _af(argv)
+    assert _af(argv) == f"{SYNC},areverse", _af(argv)
 
 
 # ---------------------------------------------------------------------------

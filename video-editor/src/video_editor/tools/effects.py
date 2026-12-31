@@ -65,6 +65,7 @@ from .. import asset_registry
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
+    _SOUND_FROM_START,
     _VIDEO_ARGS,
     _probe_duration,
     _probe_summary,
@@ -1298,7 +1299,7 @@ def register(server: MCPServer) -> None:
         if applies and has_audio:
             chain = _atempo_chain(speed)
             if chain:
-                argv += ["-af", ",".join(chain)]
+                argv += ["-af", ",".join([_SOUND_FROM_START, *chain])]
         argv += [
             *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
             *_AUDIO_ARGS, *_FASTSTART,
@@ -2065,7 +2066,7 @@ def register(server: MCPServer) -> None:
             "-map", "0:v:0", "-map", "0:a:0?",
         ]
         if has_audio:
-            argv += ["-af", "areverse"]
+            argv += ["-af", f"{_SOUND_FROM_START},areverse"]
         argv += [
             *_VIDEO_ARGS, "-pix_fmt", "yuv420p",
             *_AUDIO_ARGS, *_FASTSTART,
@@ -2305,6 +2306,8 @@ def register(server: MCPServer) -> None:
             argv += [* _VIDEO_ARGS, "-pix_fmt", "yuv420p"]
         else:
             argv += ["-c:v", "copy"]
+        if audio_filters and {"speed", "reverse"} & set(applied):
+            audio_filters.insert(0, _SOUND_FROM_START)
         if audio_filters:
             argv += ["-af", ",".join(audio_filters), *_AUDIO_ARGS]
         argv += [* _FASTSTART, str(out_path)]
