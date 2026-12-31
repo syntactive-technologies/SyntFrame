@@ -179,7 +179,7 @@ def test_upright_phone_video(call, media) -> None:
     )
     path = project.FOOTAGE_DIR / "___srt_phone.mp4"
     video = probe.probe_media(path)["video"][0]
-    assert (video["width"], abs(video["rotation"])) == (W, 90)
+    assert (video["height"], abs(video["rotation"])) == (W, 90)
     srt = project.PROJECT_ROOT / _srt(
         "phone.srt", "1\n00:00:00,000 --> 00:00:02,000\n" + "word " * 12)
     captions, *_ = captions_mod._parse_subtitles(srt, None, 4.0, video)

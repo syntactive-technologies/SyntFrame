@@ -210,6 +210,7 @@ def concat_compatible(summaries: list[dict[str, Any]]) -> bool:
             video["codec"] != reference["codec"]
             or video["width"] != reference["width"]
             or video["height"] != reference["height"]
+            or video.get("rotation") != reference.get("rotation")
             or video["fps"] != reference["fps"]
             or video["pix_fmt"] != reference["pix_fmt"]
         ):

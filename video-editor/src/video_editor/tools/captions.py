@@ -953,8 +953,6 @@ def _parse_subtitles(
             "subtitle file provides them"
         )
     width, height = video["width"], video["height"]
-    if video.get("rotation", 0) % 180:
-        width, height = height, width
     preset = _CAPTION_PRESETS.get(str(style.get("preset")), {})
     if style.get("size") is None and "size" not in preset:
         style = {**style, "size": max(round(min(width, height) / 18), 8)}

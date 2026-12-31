@@ -344,8 +344,6 @@ def _layer_box(layer: VideoLayer, *, width: int, height: int) -> layouts.Box:
     if not _is_placed(layer):
         return layouts.Box(0, 0, width, height, cover=False)
     source = (layer.source_width, layer.source_height)
-    if layer.rotation % 180:
-        source = source[::-1]
     return layouts.place(layer.layout, source=source, canvas=(width, height))
 
 
