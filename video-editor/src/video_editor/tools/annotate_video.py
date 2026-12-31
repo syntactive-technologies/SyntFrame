@@ -141,7 +141,7 @@ def _label_font(font: str | None) -> Path | None:
     try:
         return _resolve_font("arial", "font")
     except ToolError:
-        return None  # not a Windows machine
+        return None  # no font lookup on this machine
 
 
 def _label_filter(
