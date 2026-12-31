@@ -122,7 +122,8 @@ def test_dims_only_outside_the_highlight(call, clips, shape):
     live = _pixel(_frames(COUNTER)[25], 0.5, 0.5)
     output = _frames(payload["output"])
     middle = output[25 + FPS // 2]
-    dimmed = pytest.approx(16 + (live - 16) * 0.5, abs=3)
+    # Frames are decoded to full-range gray, where black is 0.
+    dimmed = pytest.approx(live * 0.5, abs=3)
     assert _pixel(middle, 0.5, 0.5) == pytest.approx(live, abs=2)
     assert _pixel(middle, 0.05, 0.05) == dimmed
     # Near the bounding-box corner: inside a rectangle, outside a circle.
