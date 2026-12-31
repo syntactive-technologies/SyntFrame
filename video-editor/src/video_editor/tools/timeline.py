@@ -1,6 +1,6 @@
 """Timeline tools (M5.2): persistent, placed clip sequences (D-021, D-022).
 
-Nine tools manage timeline projects and build them into renders:
+Ten tools manage timeline projects and build them into renders:
 
 * ``create_timeline_project`` — start a named project under ``projects/``
   with the two default tracks (D-022).
@@ -8,6 +8,7 @@ Nine tools manage timeline projects and build them into renders:
   render, D-020) on a track at a frame range, with a probe snapshot.
 * ``update_timeline_clip`` / ``remove_timeline_clip`` — edit or drop a
   clip's placement; changes are validated before anything is written.
+* ``set_timeline_transition`` — join two touching clips with a transition.
 * ``add_timeline_track`` — add another video or audio track.
 * ``build_timeline`` — validate the document, render the selected clips, in
   order, into ``output/`` using the shared ``run_concat`` join strategy
@@ -99,7 +100,8 @@ def register(server: MCPServer) -> None:
             "The clip is stored as a reference plus a probe snapshot — the "
             "media file is not moved or copied. Adding the same file twice is "
             "allowed (a track is a sequence, not a set). Overlapping placements "
-            "on the same track are rejected."
+            "on the same track are rejected; use set_timeline_transition to "
+            "blend one clip into the next."
         ),
     )
     def add_timeline_clip(
@@ -195,6 +197,43 @@ def register(server: MCPServer) -> None:
         }
 
     @server.tool(
+        name="set_timeline_transition",
+        title="Set timeline transition",
+        description=(
+            "Join clip <clip_id> to the clip before it on the same track with "
+            "a transition, rendered by render_composite. The two clips must "
+            "touch. They then overlap for <duration_frames> timeline frames "
+            "(default: one second), so <clip_id> and every later clip on that "
+            "track move earlier; clips on other tracks do not move. "
+            "<transition>: 'fade' (default), 'dissolve', 'fadeblack', "
+            "'fadewhite', 'fadegrays', or 'wipe', 'slide', 'smooth', which "
+            "take a <direction>: 'left_to_right' (default), 'right_to_left', "
+            "'top_to_bottom', 'bottom_to_top'. The sound crossfades along. "
+            "On an audio track only 'fade' is possible. Call it again to "
+            "change the transition; 'none' removes it and moves the clips "
+            "back. build_timeline does not render transitions."
+        ),
+    )
+    def set_timeline_transition(
+        name: str,
+        clip_id: str,
+        transition: str = "fade",
+        direction: str = "left_to_right",
+        duration_frames: int | None = None,
+    ) -> dict[str, Any]:
+        try:
+            clip, moved = timeline.set_transition(
+                name,
+                clip_id,
+                transition,
+                direction=direction,
+                duration_frames=duration_frames,
+            )
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "clip": clip, "moved_clips": moved}
+
+    @server.tool(
         name="add_timeline_track",
         title="Add timeline track",
         description=(
@@ -280,6 +319,11 @@ def register(server: MCPServer) -> None:
             if clip is None:
                 raise ToolError(f"clip {clip_id!r} is not in timeline project {name!r}")
             clips.append(clip)
+
+        if any(clip.get("transition") for clip in clips):
+            warnings.append(
+                "build_timeline does not render transitions; use render_composite"
+            )
 
         # Re-probe every clip at build time (D-021): the stored snapshot is a
         # hint, the file on disk is the truth.

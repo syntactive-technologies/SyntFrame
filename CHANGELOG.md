@@ -293,6 +293,10 @@ versioning follows semantic versioning once the first release is cut.
 - **Green screen:** `replace_background` replaces a green or blue screen with an
   image or video, keeping hair and soft edges. New tests:
   `tests/test_green_screen.py`. The tool count is now 62.
+- **Timeline transitions:** `set_timeline_transition` blends a clip into the next
+  one on its track, with the same transitions as `wipe_video` and a sound
+  crossfade; `render_composite` renders them. Existing projects are unchanged.
+  New tests: `tests/test_timeline_transitions.py`. The tool count is now 63.
 
 ### Fixed
 - Files whose sound starts later than the picture: `analyze_audio`,

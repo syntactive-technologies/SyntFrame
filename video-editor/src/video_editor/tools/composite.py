@@ -49,7 +49,8 @@ def register(server: MCPServer) -> None:
             "selected clip is composited onto a black canvas at its "
             "timeline position (gaps render black; clips on different "
             "video tracks may overlap in time, top tracks drawn over "
-            "lower ones), and all audio inputs are mixed over a silence "
+            "lower ones; clips joined with set_timeline_transition blend into "
+            "each other), and all audio inputs are mixed over a silence "
             "base. The output is re-encoded (libx264 CRF 18 + AAC 192k) "
             "at the project's fps and always carries an audio stream "
             "(pure silence when no audio inputs are present). Pass "
@@ -157,6 +158,7 @@ def register(server: MCPServer) -> None:
                     "source_path": layer.source_path,
                     "timeline_start_frame": layer.timeline_start_frame,
                     "timeline_end_frame": layer.timeline_end_frame,
+                    "transition_frames": layer.transition_frames,
                 }
                 for layer in plan.video_layers
             ],

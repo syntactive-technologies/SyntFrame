@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 62 tools are **implemented** and registered by `create_server()`
+All 63 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -17,7 +17,7 @@ All 62 tools are **implemented** and registered by `create_server()`
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
-`add_timeline_track`, `build_timeline`, `list_timeline_projects`,
+`set_timeline_transition`, `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
 `get_timeline_project`, `delete_timeline_project`, `render_composite` (timeline). The server
 identifies itself as **`video-editor` v0.1.0**.
 
@@ -961,10 +961,8 @@ feathered edge) take a `direction` (travel direction; `left_to_right` maps
 to `*right`, `top_to_bottom` to `*down`, etc.), while `fade`, `dissolve`,
 `fadeblack`, `fadewhite`, and `fadegrays` are direction-independent and
 ignore `direction`. The wipe/slide edge is a hard edge — `xfade` has no
-boundary-line option, so no coloured boundary line is drawn. This is a
-standalone two-input tool: the timeline / compositor has no transition
-concept yet, so a transition cannot be inserted into `render_composite`
-projects.
+boundary-line option, so no coloured boundary line is drawn. In a
+timeline project, use `set_timeline_transition` for the same transitions.
 
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -1356,7 +1354,8 @@ interchangeable:
 - A clip occupies `[start_frame, start_frame + length)` with
   `length = ceil(source seconds * project fps)`, so 100 frames of 50 fps
   footage take 50 timeline frames at 25 fps, and a non-empty clip never takes
-  less than one. Clips on a track may touch but not overlap.
+  less than one. Clips on a track may touch but not overlap, except
+  for a transition (`set_timeline_transition`).
 - The source end is an estimate, `round(duration_seconds * source fps)`, not a
   decoded frame count. It can be off for variable-frame-rate files or files
   whose audio outlasts the video.
@@ -1369,7 +1368,8 @@ interchangeable:
 - Placements stored before D-027 are kept exactly as they are, so older
   projects can show gaps or fail validation with overlaps. Correct them with
   `update_timeline_clip`.
-- `render_composite` honours `start_frame`, gaps, and parallel tracks.
+- `render_composite` honours `start_frame`, gaps, parallel tracks, and
+  transitions.
   `build_timeline` ignores them and concatenates the selected clips.
 
 ### `create_timeline_project`
@@ -1477,6 +1477,39 @@ clip record.
 
 **Errors:** project not found; unknown clip id.
 
+### `set_timeline_transition`
+
+Blend a clip into the clip before it on the same track. `render_composite`
+renders the transition; `build_timeline` does not, and says so in
+`validation_warnings`.
+
+- The two clips must touch. They then overlap for `duration_frames`, so the clip
+  and every later clip on that track move earlier. Clips on other tracks stay
+  where they are.
+- The sound of the two clips crossfades over the same frames.
+- Call it again to change the transition. `none` removes it and moves the clips
+  back.
+- A change to a clip that would break its transition is refused; remove the
+  transition first. Removing the first of the two clips drops the transition.
+- With `clip_ids` in `render_composite`, a transition is only rendered when both
+  clips are selected.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `clip_id` | string | *(required)* | The second of the two clips. |
+| `transition` | string | `fade` | `fade`, `dissolve`, `fadeblack`, `fadewhite`, `fadegrays`, `wipe`, `slide`, `smooth`, or `none`. On an audio track only `fade` or `none`. |
+| `direction` | string | `left_to_right` | For `wipe`, `slide`, and `smooth`: `left_to_right`, `right_to_left`, `top_to_bottom`, or `bottom_to_top`. |
+| `duration_frames` | integer | *(one second)* | Length in timeline frames, at least 2. |
+
+**Returns:** `{project, clip, moved_clips}`: the updated clip, and the `id` and
+new `start_frame` of every clip that moved.
+
+**Errors:** project not found; unknown clip id; no clip before it; clips that do
+not touch; a transition longer than either clip, or than what another transition
+leaves of the first one; unknown transition or direction. The project is then
+left unchanged.
+
 ### `add_timeline_track`
 
 Add a track to a timeline project. `kind` is `video` or `audio`. New projects
@@ -1539,6 +1572,8 @@ clips on different video tracks can overlap, and all audio is mixed. Use
   video tracks cover earlier ones. The canvas has the size of the first clip on
   the lowest video track in use; other clips are scaled to fit and centred,
   and their black bars also cover the layers below.
+- **Transitions:** clips joined with `set_timeline_transition` blend into each
+  other.
 - **Sound:** the audio of every selected clip is mixed at the clip's `volume`,
   including the sound of video clips. Where nothing plays, the output is
   silent; it always has an audio track.

@@ -11,7 +11,7 @@ expressions.
 Scope, strictly: graph construction only. This module never imports
 FFmpeg or any rendering helper, never reads or writes files, never
 executes a subprocess, and is not registered as an MCP tool. Audio
-graphs, mixing, volume, transitions, titles, and keyframes are later
+graphs, mixing, volume, titles, and keyframes are later
 increments. Callers pass the plan's inputs as ``-i`` in ``input_index``
 order and map the final ``[vout]`` label.
 
@@ -58,6 +58,11 @@ finite canvas alone determines the output length. The ``enable``
 window (timeline start/end, in project frames) additionally gates the
 overlay to the clip's placed interval.
 
+Layers joined by transitions are first combined into one picture with
+``xfade``, and then placed like a single layer. ``xfade`` stops early when
+the outgoing layer runs out, so that layer is held on its last frame up to
+its planned length.
+
 All timing values are derived from integer frames with
 :class:`fractions.Fraction` (seconds only at emission, rounded to six
 decimal places), so identical plans produce byte-identical graphs.
@@ -72,6 +77,7 @@ from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import transitions
 from .compositor import BackgroundSpec, CompositePlan, VideoLayer
 
 __all__ = ["build_video_filter_graph"]
@@ -185,6 +191,23 @@ def _validate_layer(layer: Any, *, total_frames: int) -> VideoLayer:
             f"{layer.timeline_end_frame} extends beyond the plan's "
             f"total_frames {total_frames}"
         )
+    _check_int_field(
+        layer.transition_frames,
+        what=f"clip {layer.clip_id!r} transition_frames",
+        minimum=0,
+    )
+    names = {
+        transitions.resolve(name, direction)[0]
+        for name in transitions.TRANSITIONS
+        for direction in transitions.DIRECTIONS
+    }
+    if (layer.transition_frames > 0) != (layer.transition is not None) or (
+        layer.transition is not None and layer.transition not in names
+    ):
+        raise ToolError(
+            f"clip {layer.clip_id!r} has an invalid transition "
+            f"{layer.transition!r} of {layer.transition_frames} frames"
+        )
     return layer
 
 
@@ -226,7 +249,15 @@ def _validate_plan(plan: Any) -> tuple[CompositePlan, tuple[VideoLayer, ...]]:
     for track_id, on_track in by_track.items():
         ordered = sorted(on_track, key=lambda item: item.timeline_start_frame)
         for previous, current in zip(ordered, ordered[1:]):
-            if current.timeline_start_frame < previous.timeline_end_frame:
+            overlap = previous.timeline_end_frame - current.timeline_start_frame
+            if current.transition_frames:
+                if overlap != current.transition_frames:
+                    raise ToolError(
+                        f"clip {current.clip_id!r} has a transition of "
+                        f"{current.transition_frames} frames but overlaps "
+                        f"{previous.clip_id!r} by {overlap}"
+                    )
+            elif overlap > 0:
                 raise ToolError(
                     f"clips {previous.clip_id!r} and {current.clip_id!r} "
                     f"overlap on track {track_id!r} "
@@ -265,21 +296,66 @@ def _validate_plan(plan: Any) -> tuple[CompositePlan, tuple[VideoLayer, ...]]:
 
 
 def _layer_chain(
-    layer: VideoLayer, *, project_fps: float, width: int, height: int, label: str
+    layer: VideoLayer,
+    *,
+    project_fps: float,
+    width: int,
+    height: int,
+    label: str,
+    offset_frames: int,
+    hold: bool = False,
 ) -> str:
-    """Normalize one layer to the output resolution/frame rate."""
+    """Normalize one layer to the output resolution/frame rate.
+
+    It starts at *offset_frames*. With *hold*, it lasts exactly its planned
+    length, repeating the last picture where the source is shorter.
+    """
     trim_spec = f"start={_format_seconds(layer.source_in_frame, layer.source_fps)}"
     if layer.source_out_frame is not None:
         trim_spec += f":end={_format_seconds(layer.source_out_frame, layer.source_fps)}"
-    offset = _format_seconds(layer.timeline_start_frame, project_fps)
+    offset = _format_seconds(offset_frames, project_fps)
+    length = layer.timeline_end_frame - layer.timeline_start_frame
+    held = f",tpad=stop={length}:stop_mode=clone,trim=end_frame={length}" if hold else ""
     return (
         f"[{layer.input_index}:v]trim={trim_spec},"
         f"setpts=PTS-STARTPTS+{offset}/TB,"
         f"fps={_format_fps(project_fps)},"
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
-        f"format=yuv420p[{label}]"
+        f"format=yuv420p{held}[{label}]"
     )
+
+
+def _joined_chain(
+    group: list[VideoLayer], *, project_fps: float, width: int, height: int, label: str
+) -> list[str]:
+    """Combine layers joined by transitions into one placed picture."""
+    first = group[0]
+    parts = [
+        _layer_chain(
+            layer,
+            project_fps=project_fps,
+            width=width,
+            height=height,
+            label=f"{label}_{index}",
+            offset_frames=0,
+            hold=index < len(group) - 1,
+        )
+        for index, layer in enumerate(group)
+    ]
+    previous = f"{label}_0"
+    for index, layer in enumerate(group[1:], start=1):
+        start = layer.timeline_start_frame - first.timeline_start_frame
+        joined = f"{label}_x{index}"
+        parts.append(
+            f"[{previous}][{label}_{index}]xfade=transition={layer.transition}"
+            f":duration={_format_seconds(layer.transition_frames, project_fps)}"
+            f":offset={_format_seconds(start, project_fps)}[{joined}]"
+        )
+        previous = joined
+    offset = _format_seconds(first.timeline_start_frame, project_fps)
+    parts.append(f"[{previous}]setpts=PTS+{offset}/TB[{label}]")
+    return parts
 
 
 def build_video_filter_graph(plan: CompositePlan) -> str:
@@ -300,21 +376,46 @@ def build_video_filter_graph(plan: CompositePlan) -> str:
         f"color=black:size={width}x{height}:rate={_format_fps(project_fps)}"
         f":duration={duration}[canvas]"
     ]
+    # The planner lists a track's layers in order, so a layer with a
+    # transition directly follows the one it is joined to.
+    groups: list[list[VideoLayer]] = []
+    for layer in layers:
+        if layer.transition_frames:
+            if not groups or groups[-1][-1].track_id != layer.track_id:
+                raise ToolError(
+                    f"clip {layer.clip_id!r} has a transition but no clip before it"
+                )
+            groups[-1].append(layer)
+        else:
+            groups.append([layer])
+
     previous = "canvas"
-    for position, layer in enumerate(layers):
+    for position, group in enumerate(groups):
         layer_label = f"v{position}"
-        parts.append(
-            _layer_chain(
-                layer,
-                project_fps=project_fps,
-                width=width,
-                height=height,
-                label=layer_label,
+        if len(group) == 1:
+            parts.append(
+                _layer_chain(
+                    group[0],
+                    project_fps=project_fps,
+                    width=width,
+                    height=height,
+                    label=layer_label,
+                    offset_frames=group[0].timeline_start_frame,
+                )
             )
-        )
-        start = _format_seconds(layer.timeline_start_frame, project_fps)
-        end = _format_seconds(layer.timeline_end_frame, project_fps)
-        output_label = "vout" if position == len(layers) - 1 else f"comp{position}"
+        else:
+            parts.extend(
+                _joined_chain(
+                    group,
+                    project_fps=project_fps,
+                    width=width,
+                    height=height,
+                    label=layer_label,
+                )
+            )
+        start = _format_seconds(group[0].timeline_start_frame, project_fps)
+        end = _format_seconds(group[-1].timeline_end_frame, project_fps)
+        output_label = "vout" if position == len(groups) - 1 else f"comp{position}"
         parts.append(
             f"[{previous}][{layer_label}]overlay=x=0:y=0"
             f":eof_action=pass:shortest=0"
