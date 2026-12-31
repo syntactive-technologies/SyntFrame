@@ -29,9 +29,8 @@ incoming track fades in, delayed to the transition start, then ``amix``-ed);
 separately and finalised to exactly the total duration. The render is
 encoded once (libx264 CRF 18 + AAC 192k, ``yuv420p``, ``+faststart``).
 
-This is a standalone two-input tool. The timeline/compositor has no
-transition concept yet (``composite_graph`` explicitly defers transitions),
-so wiring a wipe into ``render_composite`` needs a new plan/graph increment.
+This is a standalone two-input tool. Timeline projects have the same
+transitions through ``set_timeline_transition``.
 """
 
 from __future__ import annotations
@@ -42,6 +41,8 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+
+from .. import transitions
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
@@ -54,51 +55,6 @@ from .common import (
     _run_ffmpeg_or_raise,
 )
 
-_DIRECTIONS = (
-    "left_to_right",
-    "right_to_left",
-    "top_to_bottom",
-    "bottom_to_top",
-)
-# ``xfade`` names its wipes by the direction the incoming clip sweeps in
-# from, which is the opposite of the boundary's direction of travel:
-# ``wiperight`` reveals the incoming clip from the left edge.
-# Directional transition families. ``direction`` names the direction of
-# travel, and each family's xfade name carries the matching suffix:
-# ``wiperight`` reveals the incoming clip from the left edge and
-# ``slideright`` slides it in from the left, both moving right.
-_DIRECTIONAL_TRANSITIONS = {
-    "wipe": {
-        "left_to_right": "wiperight",
-        "right_to_left": "wipeleft",
-        "top_to_bottom": "wipedown",
-        "bottom_to_top": "wipeup",
-    },
-    "slide": {
-        "left_to_right": "slideright",
-        "right_to_left": "slideleft",
-        "top_to_bottom": "slidedown",
-        "bottom_to_top": "slideup",
-    },
-    "smooth": {
-        "left_to_right": "smoothright",
-        "right_to_left": "smoothleft",
-        "top_to_bottom": "smoothdown",
-        "bottom_to_top": "smoothup",
-    },
-}
-# Non-directional transitions: ``direction`` does not apply.
-_NONDIECTIONAL_TRANSITIONS = {
-    "fade": "fade",
-    "dissolve": "dissolve",
-    "fadeblack": "fadeblack",
-    "fadewhite": "fadewhite",
-    "fadegrays": "fadegrays",
-}
-_TRANSITIONS = (
-    *tuple(_DIRECTIONAL_TRANSITIONS),
-    *tuple(_NONDIECTIONAL_TRANSITIONS),
-)
 _AUDIO_MODES = ("mix", "outgoing", "incoming", "none")
 _DEFAULT_DURATION = 1.0
 
@@ -268,23 +224,10 @@ def register(server: MCPServer) -> None:
                 "the wipe needs a probed duration"
             )
 
-        if transition not in _TRANSITIONS:
-            raise ToolError(
-                f"transition must be one of {', '.join(_TRANSITIONS)}, "
-                f"got {transition!r}"
-            )
-        if transition in _DIRECTIONAL_TRANSITIONS:
-            if direction not in _DIRECTIONS:
-                raise ToolError(
-                    f"direction must be one of {', '.join(_DIRECTIONS)}, "
-                    f"got {direction!r}"
-                )
-            xfade_name = _DIRECTIONAL_TRANSITIONS[transition][direction]
-            result_direction: str | None = direction
-        else:
-            # Direction-independent transition: ``direction`` is ignored.
-            xfade_name = _NONDIECTIONAL_TRANSITIONS[transition]
-            result_direction = None
+        try:
+            xfade_name, result_direction = transitions.resolve(transition, direction)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
         if audio_mode not in _AUDIO_MODES:
             raise ToolError(
                 f"audio_mode must be one of {', '.join(_AUDIO_MODES)}, "

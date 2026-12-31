@@ -75,13 +75,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Any
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import timeline
+from .. import timeline, transitions
+from ..timeline import MIN_TRANSITION_FRAMES
 
 __all__ = [
     "AudioInput",
@@ -171,6 +172,9 @@ class VideoLayer:
     timeline_end_frame: int
     timeline_start_seconds: float
     timeline_end_seconds: float
+    # xfade name and overlap with the layer before it on the same track.
+    transition: str | None = None
+    transition_frames: int = 0
 
     @property
     def path(self) -> str:
@@ -214,6 +218,9 @@ class AudioInput:
     audio_channels: int | None
     audio_sample_rate_hz: int | None
     source_fps: float | None = None
+    # Overlap with the clips before and after it, for the crossfade.
+    fade_in_frames: int = 0
+    fade_out_frames: int = 0
 
     @property
     def path(self) -> str:
@@ -313,6 +320,9 @@ class _ResolvedClip:
     volume: float
     video_stream: dict[str, Any] | None
     audio_stream: dict[str, Any] | None
+    transition: str | None = None  # xfade name
+    fade_in_frames: int = 0
+    fade_out_frames: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -909,13 +919,47 @@ def _sorted_on_track(
 
 def _check_overlap(group: list[_ResolvedClip]) -> None:
     for previous, current in zip(group, group[1:]):
-        if current.start_frame < previous.end_frame:
+        if current.start_frame + current.fade_in_frames < previous.end_frame:
             raise ToolError(
                 f"clips {previous.clip_id!r} and {current.clip_id!r} overlap "
                 f"on track {current.track_id!r}: "
                 f"[{previous.start_frame}, {previous.end_frame}) intersects "
                 f"[{current.start_frame}, {current.end_frame})"
             )
+
+
+def _join_transitions(
+    group: list[_ResolvedClip], clip_by_id: dict[str, dict[str, Any]]
+) -> list[_ResolvedClip]:
+    """Apply the stored transitions to the clips of one track.
+
+    A transition only applies when the clip before it is selected as well.
+    Lengths are measured again here and can differ by a rounded frame from
+    those in the project, so the outgoing clip's end follows the transition.
+    """
+    joined = list(group)
+    for index in range(1, len(joined)):
+        previous, current = joined[index - 1], joined[index]
+        transition = clip_by_id[current.clip_id].get("transition")
+        if transition is None:
+            continue
+        frames = transition.get("duration_frames") if isinstance(transition, dict) else None
+        if not _is_int(frames) or frames < MIN_TRANSITION_FRAMES:
+            raise ToolError(
+                f"clip {current.clip_id!r} has an invalid transition {transition!r}"
+            )
+        try:
+            xfade_name, _ = transitions.resolve(
+                transition.get("type"), transition.get("direction")
+            )
+        except ValueError as exc:
+            raise ToolError(f"clip {current.clip_id!r}: {exc}") from exc
+        end = current.start_frame + frames
+        if abs(previous.end_frame - end) > 1:
+            continue  # an overlap is reported by _check_overlap
+        joined[index - 1] = replace(previous, end_frame=end, fade_out_frames=frames)
+        joined[index] = replace(current, transition=xfade_name, fade_in_frames=frames)
+    return joined
 
 
 def _to_video_layer(clip: _ResolvedClip, fps: float) -> VideoLayer:
@@ -937,6 +981,8 @@ def _to_video_layer(clip: _ResolvedClip, fps: float) -> VideoLayer:
         timeline_end_frame=clip.end_frame,
         timeline_start_seconds=clip.start_frame / fps,
         timeline_end_seconds=clip.end_frame / fps,
+        transition=clip.transition,
+        transition_frames=clip.fade_in_frames,
     )
 
 
@@ -962,6 +1008,8 @@ def _to_audio_input(clip: _ResolvedClip, fps: float) -> AudioInput:
         audio_channels=channels if _is_int(channels) else None,
         audio_sample_rate_hz=sample_rate if _is_int(sample_rate) else None,
         source_fps=clip.source_fps,
+        fade_in_frames=clip.fade_in_frames,
+        fade_out_frames=clip.fade_out_frames,
     )
 
 
@@ -1051,11 +1099,19 @@ def plan_composite(
             )
         )
 
+    clip_by_id = {clip["id"]: clip for clip in clips}
+    groups = {
+        track["id"]: _join_transitions(
+            _sorted_on_track(resolved, track["id"]), clip_by_id
+        )
+        for track in tracks
+    }
+
     video_layers: list[VideoLayer] = []
     for track in tracks:
         if track["kind"] != "video":
             continue
-        group = _sorted_on_track(resolved, track["id"])
+        group = groups[track["id"]]
         _check_overlap(group)
         video_layers.extend(_to_video_layer(clip, fps) for clip in group)
     if not video_layers:
@@ -1067,7 +1123,7 @@ def plan_composite(
 
     audio_inputs: list[AudioInput] = []
     for track in tracks:
-        group = _sorted_on_track(resolved, track["id"])
+        group = groups[track["id"]]
         _check_overlap(group)
         audio_inputs.extend(
             _to_audio_input(clip, fps) for clip in group if clip.audio_stream is not None

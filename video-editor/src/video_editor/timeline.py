@@ -11,7 +11,8 @@ A timeline project is a placement plan under ``projects/<name>.json``
   ``project.resolve_chain_input``, D-020) placed on a track at an integer
   frame offset on the project's grid, optionally trimmed in the source's own
   frames (``source_in_frame``/``source_out_frame``; see :mod:`.timing`, D-027)
-  and carrying a playback ``volume``. Each clip keeps a probe snapshot taken
+  and carrying a playback ``volume``. A clip with a ``transition`` overlaps the
+  clip before it by that many frames, the only overlap allowed on a track. Each clip keeps a probe snapshot taken
   when it was added; builds re-probe the files to detect changes; and
 * **builds** — a history of renders produced from the project, each
   recording the clip ids used, the output path, and the join method.
@@ -39,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import project, timing
+from . import project, timing, transitions
 from .media import ffmpeg as runner
 from .media import probe as probe_mod
 
@@ -49,6 +50,10 @@ TIMELINE_FORMAT_VERSION = 2
 
 # The only track kinds the schema supports (D-022).
 TRACK_KINDS = ("video", "audio")
+
+# One frame is no transition, and the renderer needs the second one to tell a
+# transition from rounding.
+MIN_TRANSITION_FRAMES = 2
 
 # Frame rate assumed for v1 documents that do not record one; every clip
 # keeps its own probed fps, so this only affects the project-level default.
@@ -340,6 +345,94 @@ def _track_end_frame(data: dict[str, Any], track_id: str) -> int | None:
     return end
 
 
+def _clip_span(clip: dict[str, Any], project_fps: Any) -> tuple[int, int] | None:
+    """Timeline ``(start, end)`` of *clip*, or None when unknown or invalid."""
+    start = clip.get("start_frame")
+    if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+        return None
+    try:
+        length = clip_length_timeline_frames(clip, project_fps)
+    except TimelineError:
+        return None
+    return None if length is None else (start, start + length)
+
+
+def transition_frames(clip: dict[str, Any]) -> int:
+    """Frames *clip* shares with the clip before it, 0 without a transition."""
+    transition = clip.get("transition")
+    frames = transition.get("duration_frames") if isinstance(transition, dict) else 0
+    return frames if isinstance(frames, int) and not isinstance(frames, bool) else 0
+
+
+def _transition_errors(data: dict[str, Any], track_id: str) -> list[str]:
+    """Problems with the transitions between the clips on one track.
+
+    A transition is stored on the incoming clip, which must start exactly
+    ``duration_frames`` before the end of the clip it follows.
+    """
+    track = find_track(data, track_id) or {}
+    clips = _clips_on_track(data, track_id)
+    spans = {id(clip): _clip_span(clip, data.get("fps")) for clip in clips}
+    errors: list[str] = []
+    for clip in clips:
+        transition = clip.get("transition")
+        if transition is None:
+            continue
+        label = f"clip {clip.get('id')!r}"
+        frames = transition_frames(clip)
+        if not isinstance(transition, dict) or frames < MIN_TRANSITION_FRAMES:
+            errors.append(f"{label} has an invalid transition {transition!r}")
+            continue
+        try:
+            transitions.resolve(transition.get("type"), transition.get("direction"))
+        except ValueError as exc:
+            errors.append(f"{label}: {exc}")
+            continue
+        if track.get("kind") == "audio" and transition["type"] != "fade":
+            errors.append(f"{label}: clips on an audio track can only use 'fade'")
+            continue
+        span = spans[id(clip)]
+        previous = None
+        if span is not None:
+            for other in clips:
+                other_span = spans[id(other)]
+                if (
+                    other is not clip
+                    and other_span is not None
+                    and other_span[0] < span[0]
+                    and other_span[1] == span[0] + frames
+                ):
+                    previous = other
+        if span is None or previous is None:
+            errors.append(
+                f"{label} has a transition of {frames} frames, but no clip on "
+                f"track {track_id!r} ends exactly {frames} frames after it "
+                f"starts; remove the transition first with "
+                f"set_timeline_transition (transition='none')"
+            )
+            continue
+        previous_span = spans[id(previous)]
+        room = previous_span[1] - previous_span[0] - transition_frames(previous)
+        if frames > room or frames > span[1] - span[0]:
+            errors.append(
+                f"{label}: a transition of {frames} frames does not fit; "
+                f"clip {previous.get('id')!r} has {room} frames available and "
+                f"{label} has {span[1] - span[0]}"
+            )
+    return errors
+
+
+def _overlap_is_transition(
+    clip: dict[str, Any], span: tuple[int, int],
+    other: dict[str, Any], other_span: tuple[int, int],
+) -> bool:
+    """True when two overlapping clips overlap by exactly a transition."""
+    if span[0] > other_span[0]:
+        clip, span, other, other_span = other, other_span, clip, span
+    frames = transition_frames(other)
+    return frames > 0 and span[0] < other_span[0] and span[1] == other_span[0] + frames
+
+
 def _check_optional_frame(value: Any, field: str) -> int | None:
     if value is None:
         return None
@@ -397,6 +490,11 @@ def _validate_clip_placement(
         if not isinstance(other_start, int) or isinstance(other_start, bool):
             continue
         if start < other_start + other_length and other_start < start + length:
+            if _overlap_is_transition(
+                clip, (start, start + length),
+                other, (other_start, other_start + other_length),
+            ):
+                continue
             raise TimelineError(
                 f"clip {clip_id!r} would overlap clip {other.get('id')!r} on "
                 f"track {track_id!r}: [{start}, {start + length}) intersects "
@@ -540,7 +638,7 @@ def validate_document(
         elif start_ok and fps_ok:
             length = timing.timeline_frames(source.length, fps)
             placed.setdefault(track_id, []).append(
-                {"id": clip_id, "start": start, "length": length}
+                {"id": clip_id, "start": start, "length": length, "clip": clip}
             )
 
     for track_id, entries in placed.items():
@@ -550,12 +648,21 @@ def validate_document(
             for other in entries[index + 1:]:
                 if other["start"] >= entry_end:
                     break  # sorted by start: later clips cannot overlap this one
+                if _overlap_is_transition(
+                    entry["clip"], (entry["start"], entry_end),
+                    other["clip"],
+                    (other["start"], other["start"] + other["length"]),
+                ):
+                    continue
                 errors.append(
                     f"clips {entry['id']!r} and {other['id']!r} overlap on "
                     f"track {track_id!r}: [{entry['start']}, {entry_end}) "
                     f"intersects [{other['start']}, "
                     f"{other['start'] + other['length']})"
                 )
+
+    for track_id in sorted(track_ids):
+        errors.extend(_transition_errors(data, track_id))
 
     builds = data.get("builds")
     if not isinstance(builds, list):
@@ -933,8 +1040,16 @@ def update_clip(
                     f"unknown track {track!r} (see get_timeline_project)"
                 )
         candidate = {**clip, **changes}
-        _validate_clip_placement(data, candidate, exclude_id=clip_id)
+        # A change may not break a transition; ones already broken do not
+        # block it.
+        affected = {clip.get("track"), candidate["track"]}
+        before = {e for t in affected for e in _transition_errors(data, t)}
         clip.update(changes)
+        for track_id in affected:
+            for error in _transition_errors(data, track_id):
+                if error not in before:
+                    raise TimelineError(error)
+        _validate_clip_placement(data, clip, exclude_id=clip_id)
         save_project(data)
     return clip
 
@@ -943,7 +1058,8 @@ def remove_clip(name: str, clip_id: str) -> dict[str, Any]:
     """Remove clip *clip_id* from project *name* and return it.
 
     The id is retired, never reused (D-021). Removing a clip does not touch
-    media files or earlier builds (advisory principle, D-019).
+    media files or earlier builds (advisory principle, D-019). The clip after
+    it loses its transition, and keeps its place.
     """
     name = validate_project_name(name)
     with _lock:
@@ -953,9 +1069,121 @@ def remove_clip(name: str, clip_id: str) -> dict[str, Any]:
             raise TimelineError(
                 f"clip {clip_id!r} is not in timeline project {name!r}"
             )
+        span = _clip_span(clip, data.get("fps"))
+        for other in _clips_on_track(data, clip.get("track")):
+            other_span = _clip_span(other, data.get("fps"))
+            if (
+                other is not clip and span is not None and other_span is not None
+                and _overlap_is_transition(clip, span, other, other_span)
+                and span[0] < other_span[0]
+            ):
+                other.pop("transition", None)
         data["clips"].remove(clip)
         save_project(data)
     return clip
+
+
+def set_transition(
+    name: str,
+    clip_id: str,
+    transition: str = "fade",
+    *,
+    direction: str = "left_to_right",
+    duration_frames: int | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Set the transition into *clip_id* from the clip before it on its track.
+
+    The clips must touch, or already have a transition. *clip_id* and every
+    later clip on the track move earlier so that the two clips overlap by
+    *duration_frames* (default: one second); ``"none"`` removes the transition
+    and moves them back. Returns the clip and the clips that moved.
+    """
+    name = validate_project_name(name)
+    remove = transition == "none"
+    resolved_direction = None
+    if not remove:
+        try:
+            _, resolved_direction = transitions.resolve(transition, direction)
+        except ValueError as exc:
+            raise TimelineError(f"{exc} (or 'none' to remove it)") from exc
+    with _lock:
+        data = load_project(name)
+        fps = data.get("fps")
+        clip = find_clip(data, clip_id)
+        if clip is None:
+            raise TimelineError(
+                f"clip {clip_id!r} is not in timeline project {name!r}"
+            )
+        if duration_frames is None:
+            try:
+                rate = timing.positive_fraction(fps, "project fps")
+            except timing.TimingError as exc:
+                raise TimelineError(str(exc)) from exc
+            duration_frames = max(MIN_TRANSITION_FRAMES, round(rate))
+        if (
+            not isinstance(duration_frames, int)
+            or isinstance(duration_frames, bool)
+            or duration_frames < MIN_TRANSITION_FRAMES
+        ):
+            raise TimelineError(
+                f"duration_frames must be an integer >= {MIN_TRANSITION_FRAMES}, "
+                f"got {duration_frames!r}"
+            )
+        track_id = clip["track"]
+        on_track = _clips_on_track(data, track_id)
+        span = _clip_span(clip, fps)
+        if span is None:
+            raise TimelineError(
+                f"clip {clip_id!r} has an unknown length or invalid placement"
+            )
+        old_frames = transition_frames(clip)
+        new_frames = 0 if remove else duration_frames
+        if not remove:
+            earlier = [
+                (other_span[1], other_span[0], other)
+                for other in on_track
+                if (other_span := _clip_span(other, fps)) and other_span[0] < span[0]
+            ]
+            if not earlier:
+                raise TimelineError(
+                    f"clip {clip_id!r} has no clip before it on track "
+                    f"{track_id!r}; set the transition on the second of two clips"
+                )
+            end, start, previous = max(earlier, key=lambda item: item[:2])
+            gap = span[0] + old_frames - end
+            if gap:
+                raise TimelineError(
+                    f"clip {clip_id!r} starts {gap} frames after the previous "
+                    f"clip ends; a transition needs clips that touch (move it "
+                    f"to start_frame {end} first)"
+                )
+            room = end - start - transition_frames(previous)
+            if duration_frames > min(room, span[1] - span[0]):
+                raise TimelineError(
+                    f"a transition of {duration_frames} frames does not fit; "
+                    f"clip {previous.get('id')!r} has {room} frames available "
+                    f"and clip {clip_id!r} has {span[1] - span[0]}"
+                )
+        shift = old_frames - new_frames
+        moved = []
+        for other in on_track:
+            start = other.get("start_frame")
+            if shift and isinstance(start, int) and start >= span[0]:
+                other["start_frame"] = start + shift
+                moved.append({"id": other["id"], "start_frame": start + shift})
+        if remove:
+            clip.pop("transition", None)
+        else:
+            clip["transition"] = {
+                "type": transition,
+                "direction": resolved_direction,
+                "duration_frames": duration_frames,
+            }
+        errors = _transition_errors(data, track_id)
+        if errors and not remove:
+            raise TimelineError("; ".join(errors))
+        save_project(data)
+    return clip, moved
 
 
 def find_clip(data: dict[str, Any], clip_id: str) -> dict[str, Any] | None:

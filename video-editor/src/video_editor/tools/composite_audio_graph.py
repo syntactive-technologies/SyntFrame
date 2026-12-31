@@ -12,7 +12,7 @@ embedded in filter expressions.
 Scope, strictly: graph construction only. This module never imports
 FFmpeg or any rendering helper, never reads or writes files, never
 executes a subprocess, and is not registered as an MCP tool. Video
-graphs, fades, transitions, ducking, loudness normalization, and
+graphs, ducking, loudness normalization, and
 track-level volume are later increments. Callers pass the plan's inputs
 as ``-i`` in ``input_index`` order and map the final ``[aout]`` label.
 
@@ -68,6 +68,10 @@ Each audio input chain, in plan order:
 4. ``volume=<clip volume>`` -- applied exactly as recorded on the clip
    (validated against the planner's ``MIN_VOLUME``/``MAX_VOLUME``;
    never clamped).
+
+A clip in a transition also fades in or out over the shared frames, right
+after ``asetpts``. The curve is ``qsin``, which keeps the loudness of two
+different sounds even.
 
 All timing values are derived from integer frames with
 :class:`fractions.Fraction` (seconds only at emission, rounded to six
@@ -189,6 +193,16 @@ def _validate_audio_input(audio: Any, *, total_frames: int) -> AudioInput:
             f"{audio.timeline_end_frame} extends beyond the plan's "
             f"total_frames {total_frames}"
         )
+    length = audio.timeline_end_frame - audio.timeline_start_frame
+    for field in ("fade_in_frames", "fade_out_frames"):
+        value = _check_int_field(
+            getattr(audio, field), what=f"clip {audio.clip_id!r} {field}", minimum=0
+        )
+        if value > length:
+            raise ToolError(
+                f"clip {audio.clip_id!r} {field} {value} is longer than the "
+                f"clip ({length} frames)"
+            )
     if not _is_number(audio.volume) or not MIN_VOLUME <= float(audio.volume) <= MAX_VOLUME:
         raise ToolError(
             f"clip {audio.clip_id!r} has invalid volume {audio.volume!r} "
@@ -340,6 +354,14 @@ def _audio_chain(
         * 1000
     )
     parts = [f"[{audio.input_index}:a]atrim={trim_spec},asetpts=PTS-STARTPTS"]
+    if audio.fade_in_frames:
+        seconds = _format_seconds(audio.fade_in_frames, project_fps)
+        parts.append(f"afade=t=in:st=0:d={seconds}:curve=qsin")
+    if audio.fade_out_frames:
+        length = audio.timeline_end_frame - audio.timeline_start_frame
+        start = _format_seconds(length - audio.fade_out_frames, project_fps)
+        seconds = _format_seconds(audio.fade_out_frames, project_fps)
+        parts.append(f"afade=t=out:st={start}:d={seconds}:curve=qsin")
     if delay_ms:
         parts.append(f"adelay={delay_ms}:all=1")
     parts.extend(
