@@ -20,7 +20,9 @@ Run: pytest tests/test_transitions.py
 
 from __future__ import annotations
 
+import array
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,7 @@ import pytest
 
 from video_editor import project
 from video_editor.media import probe as probe_mod
+from video_editor.tools import runner
 
 FIX_OUT = "___trans_out.mp4"  # 2 s, 320x240@25, 440 Hz sine (audio+video)
 FIX_IN = "___trans_in.mp4"  # 2 s, 160x120@30, 880 Hz sine (audio+video)
@@ -306,3 +309,29 @@ def test_refuses_overwrite(call, call_error, clips):
     call("wipe_video", args)
     text = call_error("wipe_video", args)
     assert "exists" in text
+
+
+def test_crossfade_keeps_its_loudness(call, clips) -> None:
+    payload = call(
+        "wipe_video",
+        {
+            "outgoing": f"input/footage/{FIX_OUT}",
+            "incoming": f"input/footage/{FIX_IN}",
+            "output_name": "___trans_loudness.mp4",
+        },
+    )
+    raw = project.OUTPUT_DIR / "___trans.raw"
+    runner.run_ffmpeg(
+        ["-v", "error", "-y", "-i", str(project.PROJECT_ROOT / payload["output"]),
+         "-ac", "1", "-ar", "48000", "-f", "s16le", str(raw)],
+        timeout=60,
+    )
+    samples = array.array("h", raw.read_bytes())
+    raw.unlink()
+
+    def loudness(start: float) -> float:
+        part = samples[int(start * 48000):int((start + 0.1) * 48000)]
+        return math.sqrt(sum(value * value for value in part) / len(part))
+
+    # The clips change over between 1 s and 2 s.
+    assert loudness(1.45) == pytest.approx(loudness(0.5), rel=0.1)

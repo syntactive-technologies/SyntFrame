@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -898,7 +899,7 @@ def test_reverse_defaults(call, clips, tmp_path) -> None:
         and payload["output_size_bytes"] > 0
     ), json.dumps(payload)
     assert _vf(argv) == "reverse", _vf(argv)
-    assert _af(argv) == f"{SYNC},areverse", _af(argv)
+    assert re.fullmatch(rf"{SYNC},apad=whole_dur=[0-9.]+,areverse", _af(argv)), _af(argv)
     summary = probe_out(OUT_REVERSE_DEFAULT)
     assert bool(summary["audio"]), json.dumps(summary)
     assert 1.5 < _duration(payload) < 2.5, json.dumps(payload)
@@ -1128,7 +1129,7 @@ def test_combine_d026_types(call, clips, tmp_path) -> None:
     ), vf
     assert "scale=20:15:flags=neighbor" in vf, vf
     assert vf.endswith(",reverse"), vf
-    assert _af(argv) == f"{SYNC},areverse", _af(argv)
+    assert re.fullmatch(rf"{SYNC},apad=whole_dur=[0-9.]+,areverse", _af(argv)), _af(argv)
 
 
 # ---------------------------------------------------------------------------
