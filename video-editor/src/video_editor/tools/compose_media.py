@@ -10,7 +10,9 @@ loss):
   optional ``start`` delays where it enters the *video* timeline (0 to
   the video duration); an optional ``start_in_track`` seeks into the
   *music track itself* before looping (0 to the track duration), so a
-  short clip can start part-way through a long track.
+  short clip can start part-way through a long track. An optional
+  ``duck_db`` lowers the music while the video's own audio is active
+  (see :mod:`.ducking`).
 * ``sound_effects`` — short clips played additively on top of the audio at
   a given start time; they never replace anything.
 * ``images`` — stills shown over the footage, either full-screen
@@ -33,6 +35,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import ducking
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
@@ -46,7 +49,7 @@ from .common import (
 
 # Allowed fields per section object; unknown fields are rejected so typos
 # fail loudly instead of being silently ignored.
-_MUSIC_KEYS = frozenset({"file", "mode", "volume", "start", "start_in_track"})
+_MUSIC_KEYS = frozenset({"file", "mode", "volume", "start", "start_in_track", "duck_db"})
 _SFX_KEYS = frozenset({"file", "start", "volume"})
 _IMAGE_KEYS = frozenset({"file", "start", "end", "mode", "position", "width_pct"})
 
@@ -59,6 +62,7 @@ _POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right", "center")
 _MAX_VOLUME = 2.0
 _DEFAULT_MIX_VOLUME = 0.5
 _DEFAULT_VOLUME = 1.0
+_MAX_DUCK_DB = 40.0
 
 # Picture-in-picture defaults: box width as a percentage of the frame width,
 # and the margin between the box and the frame edge in pixels.
@@ -77,9 +81,9 @@ def _default_name(resolved: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _check_time(raw: Any, label: str) -> float:
+def _check_time(raw: Any, label: str, unit: str = "seconds") -> float:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        raise ToolError(f"{label} must be a number of seconds, got {raw!r}")
+        raise ToolError(f"{label} must be a number of {unit}, got {raw!r}")
     value = float(raw)
     if not math.isfinite(value):
         raise ToolError(f"{label} must be a finite number, got {raw!r}")
@@ -171,6 +175,19 @@ def _parse_music(raw: Any, duration: float) -> dict[str, Any]:
         if raw.get("volume") is not None
         else default_volume
     )
+    duck_db = 0.0
+    if raw.get("duck_db") is not None:
+        duck_db = _check_time(raw["duck_db"], "music.duck_db", "decibels")
+        if not 0 <= duck_db <= _MAX_DUCK_DB:
+            raise ToolError(
+                f"music.duck_db must be between 0 and {_MAX_DUCK_DB:g}, "
+                f"got {raw['duck_db']!r}"
+            )
+    if duck_db and mode == "replace":
+        raise ToolError(
+            "music.duck_db needs mode 'mix'; 'replace' removes the audio the "
+            "music would make room for"
+        )
     start = _check_start(raw["start"], "music.start", duration) if raw.get("start") is not None else 0.0
 
     path = _resolve_audio_file(raw.get("file"), "music")
@@ -199,6 +216,7 @@ def _parse_music(raw: Any, duration: float) -> dict[str, Any]:
         "volume": volume,
         "start": start,
         "start_in_track": start_in_track,
+        "duck_db": duck_db,
     }
 
 
@@ -363,7 +381,12 @@ def register(server: MCPServer) -> None:
             "(seconds, inside the input duration); start_in_track "
             "optionally seeks into the music track itself before it "
             "loops (seconds, inside the track duration) — use it to "
-            "start a short clip part-way through a long track. "
+            "start a short clip part-way through a long track; duck_db "
+            "(0-40, default 0 = off; 12 is a good start) lowers the music by "
+            "that many decibels while the video's own audio is active, such "
+            "as speech, and raises it again in pauses — to duck under a "
+            "separate narration file, first add it to the video with "
+            "compose_media, then add the music to that render. "
             "sound_effects: a list of {file, start, volume?} clips played "
             "additively on top of the audio at start (seconds; must be "
             "inside the input duration). images: a list of {file, start, "
@@ -412,6 +435,11 @@ def register(server: MCPServer) -> None:
         has_audio = bool(summary["audio"])
 
         music_spec = _parse_music(music, duration) if music is not None else None
+        if music_spec is not None and music_spec["duck_db"] and not has_audio:
+            raise ToolError(
+                f"music.duck_db: {resolved.name} has no audio for the music "
+                "to make room for"
+            )
         sfx_specs = _parse_sound_effects(sound_effects, duration) if sound_effects else []
         image_specs = _parse_images(images, duration) if images else []
 
@@ -464,6 +492,19 @@ def register(server: MCPServer) -> None:
             spec["index"] = next_index
             next_index += 1
 
+        ducked: list[tuple[float, float]] = []
+        curve_path: Path | None = None
+        if music_spec is not None and music_spec["duck_db"]:
+            ducked = ducking.find_sound(resolved)
+            curve_path = ducking.write_curve(
+                ducking.gain_curve(ducked, music_spec["duck_db"], duration + 1.0)
+            )
+            argv += [
+                "-f", "s16le", "-ar", str(ducking.CURVE_RATE), "-ac", "1",
+                "-i", str(curve_path),
+            ]
+            curve_index = next_index
+
         # Video chain: chain one overlay per image; the final label is the
         # last [voutN] (or the raw input stream when there are no images).
         prev_video = "[0:v]"
@@ -496,7 +537,27 @@ def register(server: MCPServer) -> None:
             if music_spec["start"] > 0:
                 chain += f",adelay={int(round(music_spec['start'] * 1000))}:all=1"
             chain += f",volume={music_spec['volume']}"
-            filters.append(f"[{music_spec['index']}:a]{chain}[bgm]")
+            if curve_path is not None:
+                # amultiply needs both inputs in the same format. The curve
+                # adapts to the music: converting mono music to stereo would
+                # make it 3 dB quieter.
+                track = _probe_summary(music_spec["path"])["audio"][0]
+                mono = track.get("channels") == 1
+                layout = "mono" if mono else "stereo"
+                same = (
+                    f"aresample={track.get('sample_rate_hz') or 48000},"
+                    f"aformat=sample_fmts=fltp:channel_layouts={layout}"
+                )
+                copies = "c0=c0" if mono else "c0=c0|c1=c0"
+                filters.append(
+                    f"[{curve_index}:a]pan={layout}|{copies},{same}[duck]"
+                )
+                filters.append(
+                    f"[{music_spec['index']}:a]{chain},{same}[music];"
+                    "[music][duck]amultiply[bgm]"
+                )
+            else:
+                filters.append(f"[{music_spec['index']}:a]{chain}[bgm]")
             if music_spec["mode"] == "replace":
                 audio_sources.append("[bgm]")
             else:
@@ -546,11 +607,19 @@ def register(server: MCPServer) -> None:
             *_FASTSTART,
             str(out_path),
         ]
-        _run_ffmpeg_or_raise(argv)
+        try:
+            _run_ffmpeg_or_raise(argv)
+        finally:
+            if curve_path is not None:
+                curve_path.unlink(missing_ok=True)
 
         result = _render_result(resolved, out_path, tool="compose_media")
         if music_spec is not None:
             result["music_mode"] = music_spec["mode"]
+            if music_spec["duck_db"]:
+                result["music_ducked_seconds"] = round(
+                    sum(max(min(end, duration) - start, 0) for start, end in ducked), 2
+                )
         result["sound_effect_count"] = len(sfx_specs)
         result["image_count"] = len(image_specs)
         return result

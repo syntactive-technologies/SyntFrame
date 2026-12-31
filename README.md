@@ -234,7 +234,7 @@ Groups, in registration order:
 
 | Tool | Purpose |
 | --- | --- |
-| `compose_media` | Layer background music, sound effects, and image overlays in one render |
+| `compose_media` | Layer background music (with optional ducking under speech), sound effects, and image overlays in one render |
 | `overlay_video` | Picture-in-picture: one video on another (position, size, timing, audio mode) |
 | `wipe_video` | Join two clips with a transition (wipe, slide, fade, dissolve) |
 | `spotlight_video` | Freeze a frame, dim all but one detail, zoom to it and back, resume playback |
