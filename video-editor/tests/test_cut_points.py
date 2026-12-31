@@ -74,7 +74,8 @@ def test_frame_number_when_the_picture_starts_late(call, media) -> None:
          "-filter_complex",
          "[0]setsar=1[a];[1]setsar=1[b];[a][b]concat=n=2,format=yuv420p,"
          "settb=1/1000,setpts=PTS+21[v]",
-         "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-c:a", "pcm_s16le"],
+         "-map", "[v]", "-map", "2:a", "-fps_mode", "passthrough",
+         "-enc_time_base:v", "1/1000", "-c:v", "libx264", "-c:a", "pcm_s16le"],
         dest="footage", name="___cut_late.mkv", timeout=60,
     )
     payload = call("find_cut_points", {"path": "input/footage/___cut_late.mkv"})
