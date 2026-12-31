@@ -21,6 +21,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import uuid
 from pathlib import Path
@@ -101,7 +102,7 @@ _FONT_ALIASES = {
     "arial": "arial.ttf",
     "arial bold": "arialbd.ttf",
     "arial italic": "ariali.ttf",
-    "arial black": "arialb.ttf",
+    "arial black": "ariblk.ttf",
     "calibri": "calibri.ttf",
     "calibri bold": "calibrib.ttf",
     "cambria": "cambria.ttc",
@@ -117,7 +118,7 @@ _FONT_ALIASES = {
     "times new roman": "times.ttf",
     "times new roman bold": "timesbd.ttf",
     "verdana": "verdana.ttf",
-    "verdana bold": "verdeb.ttf",
+    "verdana bold": "verdanab.ttf",
 }
 
 # drawtext color values: #RGB / #RRGGBB / #RRGGBBAA, 0xRRGGBB(AA), or a
@@ -239,12 +240,50 @@ def _windows_fonts_dir() -> Path:
     return Path(root) / "Fonts"
 
 
-def _resolve_font(raw: Any, label: str) -> Path:
+def _fontconfig_font(name: str, bold: bool, italic: bool) -> Path | None:
+    """Look *name* up with fontconfig, which knows the fonts on Linux.
+
+    ``fc-match`` always answers with something, so another family is accepted
+    only for the common Windows names in :data:`_FONT_ALIASES`: captions that
+    ask for Arial (the default) then use the closest installed font, such as
+    Liberation Sans, while a misspelled name is still reported.
+    """
+    fc_match = shutil.which("fc-match")
+    if os.name == "nt" or fc_match is None:
+        return None
+    family, name_bold, name_italic = _split_font_style(name)
+    pattern = re.sub(r"([\\\-:,=])", r"\\\1", family) + ":scalable=true"
+    if bold or name_bold:
+        pattern += ":bold"
+    if italic or name_italic:
+        pattern += ":italic"
+    try:
+        proc = subprocess.run(
+            [fc_match, "-f", "%{file}\n%{family}", pattern],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
+            errors="replace", timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    file, _, families = proc.stdout.partition("\n")
+    if proc.returncode != 0 or not Path(file).is_file():
+        return None
+    wanted = " ".join(family.lower().split())
+    if wanted in families.lower().split(",") or wanted in _FONT_ALIASES:
+        return Path(file)
+    return None
+
+
+def _resolve_font(
+    raw: Any, label: str, bold: bool = False, italic: bool = False
+) -> Path:
     """Resolve a font name or path to an existing font file.
 
     Absolute paths are used as-is; relative paths resolve against the project
     root. Names are matched against :data:`_FONT_ALIASES` and then probed in
-    the Windows Fonts directory (``<name>.ttf/.otf/.ttc``, spaces removed).
+    the Windows Fonts directory (``<name>.ttf/.otf/.ttc``, spaces removed),
+    then looked up with fontconfig on other systems. *bold* and *italic* pick
+    the matching variant when there is one.
     """
     if not isinstance(raw, str) or not raw.strip():
         raise ToolError(f"{label} must be a non-empty font name or file path")
@@ -253,7 +292,7 @@ def _resolve_font(raw: Any, label: str) -> Path:
     if candidate.is_absolute() or candidate.suffix.lower() in _FONT_SUFFIXES:
         path = candidate if candidate.is_absolute() else project.PROJECT_ROOT / candidate
         if path.is_file():
-            return path
+            return _resolve_font_variant(path, bold, italic)
         raise ToolError(f"{label}: font file not found: {name}")
 
     key = re.sub(r"\s+", " ", name.lower())
@@ -267,7 +306,10 @@ def _resolve_font(raw: Any, label: str) -> Path:
             tried.append(fonts_dir / f"{base}{suffix}")
     for path in tried:
         if path.is_file():
-            return path
+            return _resolve_font_variant(path, bold, italic)
+    found = _fontconfig_font(name, bold, italic)
+    if found is not None:
+        return found
     raise ToolError(
         f"{label}: font '{name}' not found. Pass a font file path (e.g. "
         "fonts/myfont.ttf) or an installed font name (e.g. arial, georgia "
@@ -533,9 +575,7 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
         ):
             # Explicit file: style words in the path are meaningless, so
             # bold/italic come only from the flags (sibling probing).
-            font = _resolve_font_variant(
-                _resolve_font(raw_font, f"{label}.font"), bold, italic
-            )
+            font = _resolve_font(raw_font, f"{label}.font", bold, italic)
         else:
             # Friendly name: style words already in the name (e.g.
             # "georgia bold") count, combined with the explicit flags.
@@ -544,8 +584,9 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 if isinstance(raw_font, str)
                 else (raw_font, False, False)
             )
-            font = _resolve_font_variant(
-                _resolve_font(base_name, f"{label}.font"),
+            font = _resolve_font(
+                base_name,
+                f"{label}.font",
                 bold or name_bold,
                 italic or name_italic,
             )
@@ -905,8 +946,8 @@ def register(server: MCPServer) -> None:
             "default bottom), 'halign' (left/center/right, default center), "
             "'offset_x'/'offset_y' (signed px shift, -1000..1000, default 0), "
             "'margin_x'/'margin_y' (extra safe-margin px, 0-1000, default 0), "
-            "'bold'/'italic' (booleans, default false; resolved via sibling "
-            "font files, falling back to the base font), 'shadow' (boolean, "
+            "'bold'/'italic' (booleans, default false; fall back to "
+            "the base font when it has no such variant), 'shadow' (boolean, "
             "default false) with 'shadow_color' (default black), "
             "'shadow_x'/'shadow_y' (-50..50, default 2) and 'shadow_blur' "
             "(0-20, default 0; approximated, drawtext shadows are "

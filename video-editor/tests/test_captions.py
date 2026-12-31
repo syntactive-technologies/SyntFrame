@@ -13,6 +13,9 @@ Run: pytest tests/test_captions.py
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -1019,6 +1022,29 @@ def test_unit_font_style_split() -> None:
         False,
         False,
     )
+
+
+def test_windows_font_name_is_found_everywhere() -> None:
+    regular = _captions_mod._resolve_font("arial", "font")
+    bold = _captions_mod._resolve_font("arial", "font", bold=True)
+    assert regular.is_file() and bold.is_file()
+    assert bold != regular
+
+
+@pytest.mark.skipif(shutil.which("fc-match") is None or os.name == "nt",
+                    reason="needs fontconfig")
+def test_fontconfig_lookup() -> None:
+    families = subprocess.run(
+        ["fc-list", ":scalable=true", "family"],
+        capture_output=True, encoding="utf-8", check=True,
+    ).stdout.splitlines()
+    family = sorted(line.split(",")[0] for line in families if line)[0]
+    family = family.replace("\\", "")
+    assert _captions_mod._resolve_font(family, "font").is_file()
+    assert _captions_mod._fontconfig_font(family, False, False) is not None
+    # fc-match offers a substitute for anything; a wrong name must not use it.
+    for name in ("no_such_font_xyz", "no such:family=arial", "-V"):
+        assert _captions_mod._fontconfig_font(name, False, False) is None
 
 
 def _parse_unit(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
