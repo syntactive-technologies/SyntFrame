@@ -821,7 +821,7 @@ a single FFmpeg render (one re-encode).
 | Param | Type | Notes |
 | --- | --- | --- |
 | `input` | string | Must resolve under `input/footage/`, `input/resources/<category>/`, or `output/` (earlier renders chain in) and exist. |
-| `music` | object | Optional; `{file, mode?, volume?, start?, start_in_track?}` — one background track. `mode`: `mix` (default) layers it over the video's existing audio; `replace` swaps the audio track for it. The track is looped to cover the full duration. `volume` 0–2 (default `0.5` in mix mode, `1.0` in replace mode). `start` optionally delays where the music enters the video timeline (seconds, inside the input duration); `start_in_track` optionally seeks into the music track itself before it loops (seconds, inside the track duration) — use it to start a short clip part-way through a long track. |
+| `music` | object | Optional; `{file, mode?, volume?, start?, start_in_track?, duck_db?}` — one background track. `mode`: `mix` (default) layers it over the video's existing audio; `replace` swaps the audio track for it. The track is looped to cover the full duration. `volume` 0–2 (default `0.5` in mix mode, `1.0` in replace mode). `start` optionally delays where the music enters the video timeline (seconds, inside the input duration); `start_in_track` optionally seeks into the music track itself before it loops (seconds, inside the track duration) — use it to start a short clip part-way through a long track. `duck_db` (0–40, default `0` = off) lowers the music by that many decibels while the video's own audio is active; see below. |
 | `sound_effects` | object[] | Optional; `{file, start, volume?}` clips played additively on top of the audio at `start` (seconds; must be inside the input's duration). |
 | `images` | object[] | Optional; `{file, start, end?, mode?, position?, width_pct?}` stills shown over the footage. `mode`: `full` covers the whole frame (cover-cropped); `embed` (default) shows a picture-in-picture box. `position`: `top-left`/`top-right`/`bottom-left`/`bottom-right`/`center` (default `top-right`). `width_pct`: box width as a percent of the frame width (5–100, default `30`, embed mode only). `end` is optional and clamps to the input's duration. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_composed.mp4` (D-015). |
@@ -830,8 +830,28 @@ Behavior: at least one of `music`/`sound_effects`/`images` is required. All
 resource files must live under `input/footage/`, `input/resources/<category>/`,
 or `output/` (earlier renders chain in). Refuses to overwrite.
 
+**Ducking.** With `duck_db` the music makes room for the video's own audio, such
+as someone speaking; `12` is a good start. The music is down when the sound
+starts, stays down in pauses of up to 1.5 seconds, and comes back over 0.8
+seconds.
+
+```json
+{
+  "input": "input/footage/interview.mp4",
+  "music": {"file": "input/resources/audio/theme.mp3", "volume": 0.4, "duck_db": 12}
+}
+```
+
+- Sound is detected by level, not by voice: quiet room noise is ignored, but
+  loud traffic lowers the music too.
+- Only the video's own audio counts, not `sound_effects`. For a separate
+  narration file, add it with one `compose_media` call, then add the music to
+  that render.
+- It needs `mode: "mix"` and an input with audio.
+
 **Returns:** the shared render result (see Conventions) plus `music_mode` (when
-music is used), `sound_effect_count`, and `image_count`.
+music is used), `music_ducked_seconds` (with `duck_db`; how long the music made
+room), `sound_effect_count`, and `image_count`.
 
 **Errors:** none of the three layers specified; duration could not be probed; no
 video stream; invalid resource paths or layer specs; output name invalid or

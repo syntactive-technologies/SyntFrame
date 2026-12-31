@@ -76,6 +76,7 @@ src/video_editor/
     │                  # rename_output (M4)
     ├── captions.py    # add_captions (drawtext burn-in)
     ├── compose_media.py # compose_media (music / SFX / image overlays)
+    ├── ducking.py     # music ducking for compose_media
     ├── overlay_video.py # overlay_video (video-on-video PiP, D-024)
     ├── wipe_video.py  # wipe_video (before/after wipe transition, xfade)
     ├── spotlight_video.py # spotlight_video (freeze, dim, zoom, resume, D-028)

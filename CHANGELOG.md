@@ -271,6 +271,9 @@ versioning follows semantic versioning once the first release is cut.
   draws an animated circle or arrow with an optional label, and resumes
   playback, in one call. The freeze logic it shares with `spotlight_video`
   moved to `tools/freeze.py`. New tests: `tests/test_annotate_video.py`.
+- **Music ducking:** `compose_media` accepts `music.duck_db`, which lowers the
+  music by that many decibels while the video's own audio is active and raises
+  it again in pauses. New tests: `tests/test_ducking.py`.
 
 ### Fixed
 
