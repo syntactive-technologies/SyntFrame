@@ -287,6 +287,9 @@ versioning follows semantic versioning once the first release is cut.
 - **Stabilization:** `stabilize_video` smooths out camera shake and reports the
   shake before and after. New tests: `tests/test_stabilize.py`. The tool count
   is now 60.
+- **LUT color grading:** `apply_lut` applies the look of a `.cube` file, with
+  adjustable strength. `get_media_info` now reports `color_space` when the file
+  states it. New tests: `tests/test_lut.py`. The tool count is now 61.
 
 ### Fixed
 - Files whose sound starts later than the picture: `analyze_audio`,
