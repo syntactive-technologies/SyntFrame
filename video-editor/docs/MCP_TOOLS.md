@@ -3,12 +3,13 @@
 All 57 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
-`concatenate_videos` (M4 editing), `extract_thumbnail`, `preview_frames`,
+`concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
 `apply_color`, `set_volume`, `fade`, `scale_video`, `crop_video`,
 `apply_blur`, `apply_sharpen`, `set_speed`, `rotate_video`, `flip_video`,
 `letterbox_video`, `apply_vignette`, `apply_color_temperature`,
 `normalize_loudness`, `add_echo`, `apply_film_grain`, `apply_tint`,
-`apply_gamma`, `apply_pixelate`, `reverse_video`, `combine_effects` (effects),
+`apply_gamma`, `apply_pixelate`, `blur_region`, `apply_hue`, `deinterlace`,
+`reverse_video`, `combine_effects` (effects),
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
@@ -17,7 +18,7 @@ All 57 tools are **implemented** and registered by `create_server()`
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
 `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
-`get_timeline_project`, `delete_timeline_project` (timeline). The server
+`get_timeline_project`, `delete_timeline_project`, `render_composite` (timeline). The server
 identifies itself as **`video-editor` v0.1.0**.
 
 All tools are read-only with respect to `input/`: renders are written only to
@@ -1169,8 +1170,8 @@ interchangeable:
 - Placements stored before D-027 are kept exactly as they are, so older
   projects can show gaps or fail validation with overlaps. Correct them with
   `update_timeline_clip`.
-- `start_frame`, gaps, and parallel tracks are planning metadata for now:
-  `build_timeline` concatenates the selected clips.
+- `render_composite` honours `start_frame`, gaps, and parallel tracks.
+  `build_timeline` ignores them and concatenates the selected clips.
 
 ### `create_timeline_project`
 
@@ -1328,6 +1329,42 @@ video streams; output name invalid or already exists; FFmpeg failure.
 `clip_ids` containing duplicates is rejected before any validation (M5.4);
 a selected clip whose source trim no longer fits the freshly probed file fails
 with that clip's id before anything is rendered (D-027).
+
+### `render_composite`
+
+Render a project as layers: every selected clip appears at its `start_frame`,
+clips on different video tracks can overlap, and all audio is mixed. Use
+`build_timeline` instead to simply join clips one after another.
+
+- **Picture:** clips are drawn on a black canvas, so gaps are black. Later
+  video tracks cover earlier ones. The canvas has the size of the first clip on
+  the lowest video track in use; other clips are scaled to fit and centred,
+  and their black bars also cover the layers below.
+- **Sound:** the audio of every selected clip is mixed at the clip's `volume`,
+  including the sound of video clips. Where nothing plays, the output is
+  silent; it always has an audio track.
+- **Length:** up to the end of the last selected clip, at the project's `fps`.
+- Always re-encoded (libx264 CRF 18 + AAC 192k). Each clip is probed again at
+  render time, and the render is recorded in the project's build history.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `clip_ids` | list[string] | *(all clips)* | Clips to render; must be non-empty and contain no duplicates. Order does not matter: tracks and `start_frame` decide the layering. |
+| `output_name` | string | *(none)* | Bare filename under `output/`; defaults to `<project>_composite.mp4`. Never overwritten. |
+
+**Returns:** the shared render result (see Conventions) plus `project`,
+`method` (`"composite"`), `clip_ids`, `plan` (`fps`, `output_width`,
+`output_height`, `sample_rate_hz`, `total_frames`, `duration_seconds`,
+`video_layers` from bottom to top, `audio_input_count`), `validation_warnings`
+(when there are any), and `build_id`, or `build_warning` if recording the
+build failed.
+
+**Errors:** project not found or without clips; empty or duplicate `clip_ids`;
+unknown clip id; document validation failure, such as overlapping clips on one
+track; no selected clip on a video track; a clip without the stream its track
+needs; clip file missing; a source trim beyond the end of the file; output name
+invalid or already exists; FFmpeg failure.
 
 ### `list_timeline_projects`
 

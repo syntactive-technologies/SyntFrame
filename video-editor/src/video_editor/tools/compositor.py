@@ -194,7 +194,9 @@ class AudioInput:
 
     Includes audio-only clips on audio tracks and the audio stream
     embedded in video-track clips (first audio stream only). ``volume``
-    is preserved exactly as recorded on the clip.
+    is preserved exactly as recorded on the clip. ``source_fps`` is the
+    rate the source frames count in, or ``None`` for audio-only files,
+    whose source frames are project frames.
     """
 
     clip_id: str
@@ -211,6 +213,7 @@ class AudioInput:
     audio_codec: str | None
     audio_channels: int | None
     audio_sample_rate_hz: int | None
+    source_fps: float | None = None
 
     @property
     def path(self) -> str:
@@ -306,6 +309,7 @@ class _ResolvedClip:
     end_frame: int
     source_in_frame: int
     source_out_frame: int | None
+    source_fps: float | None
     volume: float
     video_stream: dict[str, Any] | None
     audio_stream: dict[str, Any] | None
@@ -804,6 +808,7 @@ def _resolve_clip(
         end_frame=start_frame + length,
         source_in_frame=source_in,
         source_out_frame=source_out,
+        source_fps=source_fps,
         volume=volume,
         video_stream=video_stream,
         audio_stream=audio_stream,
@@ -956,6 +961,7 @@ def _to_audio_input(clip: _ResolvedClip, fps: float) -> AudioInput:
         audio_codec=codec if isinstance(codec, str) else None,
         audio_channels=channels if _is_int(channels) else None,
         audio_sample_rate_hz=sample_rate if _is_int(sample_rate) else None,
+        source_fps=clip.source_fps,
     )
 
 

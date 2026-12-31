@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -82,32 +83,33 @@ def test_empty() -> None:
     rejected(resolve_output_name, "   ")
 
 
-def test_symlink_escape() -> None:
-    link = project.FOOTAGE_DIR / "___m2_junction"
-    target = r"C:\Windows"
-    if link.is_junction():
-        os.rmdir(link)
-    elif link.exists():
-        pytest.skip("path occupied by non-junction")
-    try:
-        proc = subprocess.run(
-            ["cmd.exe", "/c", "mklink", "/J", f'"{link}"', f'"{target}"'],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
+def _link_directory(link: Path, target: Path) -> None:
+    """Link a directory: a junction on Windows, which needs no admin rights."""
+    if os.name == "nt":
+        # One string on purpose: list2cmdline escapes quotes in a way that
+        # cmd.exe does not understand.
+        subprocess.run(
+            f'cmd.exe /c mklink /J "{link}" "{target}"',
+            check=True, capture_output=True, timeout=30,
         )
-    except OSError:
-        pytest.skip("could not run mklink")
-    if proc.returncode != 0 or not link.exists():
-        pytest.skip("mklink failed")
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_symlink_escape(tmp_path: Path) -> None:
+    (tmp_path / "secret.mp4").write_bytes(b"x")
+    link = project.FOOTAGE_DIR / "___m2_link"
+    _link_directory(link, tmp_path)
     try:
-        rejected(
-            resolve_input_path,
-            "input/footage/___m2_junction/win.ini",
-            must_exist=False,
-        )
+        # The file is reachable through the link, so only the containment
+        # check can turn it down.
+        assert (link / "secret.mp4").is_file()
+        for resolve in (resolve_input_path, resolve_chain_input):
+            with pytest.raises(PathSafetyError, match="escapes the project root"):
+                resolve("input/footage/___m2_link/secret.mp4")
     finally:
-        os.rmdir(link)
+        # Removes the link itself, never the directory it points to.
+        os.rmdir(link) if os.name == "nt" else link.unlink()
 
 
 def test_output_names() -> None:
