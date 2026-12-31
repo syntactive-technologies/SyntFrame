@@ -19,6 +19,7 @@ from . import config, project
 from .media import ffmpeg as ffmpeg_runner
 from .tools import (
     analysis,
+    annotate_video,
     captions,
     composite,
     compose_media,
@@ -68,6 +69,8 @@ SERVER_INSTRUCTIONS = (
     "configurable duration, mix/outgoing/incoming/none audio handling). "
     "Draw attention to a detail with spotlight_video (one call freezes a "
     "frame, dims all but a circle or rectangle, zooms to it and back, and "
+    "resumes playback), or with annotate_video (one call freezes a frame, "
+    "mutes its colours, draws a circle or arrow with an optional label, and "
     "resumes playback). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
     "and loudness profile of any input's audio track) to plan cuts to the beat. "
@@ -112,6 +115,7 @@ def create_server() -> MCPServer:
     overlay_video.register(server)
     wipe_video.register(server)
     spotlight_video.register(server)
+    annotate_video.register(server)
     analysis.register(server)
     registry.register(server)
     timeline.register(server)
