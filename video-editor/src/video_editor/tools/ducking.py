@@ -24,7 +24,7 @@ from .analysis import _cleanup_pcm, _decode_to_pcm, _read_pcm, _scratch_dir
 
 CURVE_RATE = 1000  # gain values per second
 
-_WINDOW = 0.05  # seconds per level measurement
+WINDOW = 0.05  # seconds per level measurement
 _FLOOR_DB = -60.0  # below this nothing counts as sound
 _RANGE_DB = 18.0  # how far below the typical loud level still counts
 _MIN_SOUND = 0.1  # shorter clicks are ignored
@@ -33,22 +33,27 @@ _FADE_UP = 0.8  # starts when the sound ends
 _BRIDGE = 1.5  # pauses up to this long keep the music down
 
 
-def find_sound(source: Path) -> list[tuple[float, float]]:
-    """Stretches of *source*'s audio, in seconds, that music should yield to."""
+def find_sound(source: Path, bridge: float = _BRIDGE) -> list[tuple[float, float]]:
+    """Stretches of sound in *source*, in seconds.
+
+    Pauses of up to *bridge* seconds count as part of the sound.
+    """
     pcm_path = _decode_to_pcm(source)
     try:
         samples = _read_pcm(pcm_path)
     finally:
         _cleanup_pcm(pcm_path)
-    size = round(ANALYSIS_SAMPLE_RATE * _WINDOW)
+    size = round(ANALYSIS_SAMPLE_RATE * WINDOW)
     powers = []
     for offset in range(0, len(samples), size):
         window = samples[offset:offset + size]
         powers.append(sum(map(mul, window, window)) / len(window) / 32768**2)
-    return _loud_ranges(powers)
+    return _loud_ranges(powers, bridge)
 
 
-def _loud_ranges(powers: list[float]) -> list[tuple[float, float]]:
+def _loud_ranges(
+    powers: list[float], bridge: float = _BRIDGE
+) -> list[tuple[float, float]]:
     """Merge the windows that are loud enough into (start, end) seconds."""
     floor = 10 ** (_FLOOR_DB / 10)
     audible = [power for power in powers if power > floor]
@@ -70,10 +75,10 @@ def _loud_ranges(powers: list[float]) -> list[tuple[float, float]]:
             runs.append([index, index + 1])
     ranges: list[tuple[float, float]] = []
     for first, last in runs:
-        start, end = first * _WINDOW, last * _WINDOW
+        start, end = first * WINDOW, last * WINDOW
         if end - start < _MIN_SOUND - 1e-9:
             continue
-        if ranges and start - ranges[-1][1] <= _BRIDGE:
+        if ranges and start - ranges[-1][1] <= bridge:
             ranges[-1] = (ranges[-1][0], end)
         else:
             ranges.append((start, end))
