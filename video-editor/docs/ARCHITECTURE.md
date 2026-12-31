@@ -78,6 +78,7 @@ src/video_editor/
     ├── compose_media.py # compose_media (music / SFX / image overlays)
     ├── overlay_video.py # overlay_video (video-on-video PiP, D-024)
     ├── wipe_video.py  # wipe_video (before/after wipe transition, xfade)
+    ├── spotlight_video.py # spotlight_video (freeze, dim, zoom, resume, D-028)
     ├── analysis.py    # analyze_audio
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)

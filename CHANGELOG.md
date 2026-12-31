@@ -262,6 +262,11 @@ versioning follows semantic versioning once the first release is cut.
   carry the exact source rate as `fps_rational`. Audio-only clips with a known
   duration can be appended automatically. New tests:
   `tests/test_timeline_timing.py`.
+- **Spotlight tool (D-028):** `spotlight_video` freezes a frame, dims all but
+  a circle or rectangle, zooms to that detail and back, and resumes playback,
+  in one call and one render. Audio is silent during the freeze and stays in
+  sync. New tests: `tests/test_spotlight_video.py`. The documented tool count
+  is corrected to 56; it had missed earlier additions.
 
 ### Fixed
 
