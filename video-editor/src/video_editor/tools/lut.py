@@ -100,7 +100,9 @@ def write_cube(lut: Lut, strength: float, path: Path) -> None:
     """Write *lut*, mixed with the original colours, for FFmpeg."""
     size, last = lut.size, lut.size - 1
     lines = [f"LUT_{lut.dimensions}D_SIZE {size}"]
-    for index, colour in enumerate(lut.colours):
+    if strength == 1:
+        lines += ["%.6f %.6f %.6f" % colour for colour in lut.colours]
+    for index, colour in enumerate(lut.colours if strength != 1 else ()):
         if lut.dimensions == 1:
             position = (index, index, index)
         else:

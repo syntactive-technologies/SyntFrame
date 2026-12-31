@@ -71,6 +71,7 @@ src/video_editor/
     │                  # apply_color_temperature, normalize_loudness,
     │                  # add_echo, apply_film_grain, apply_tint, apply_gamma,
     │                  # apply_pixelate, reverse_video, combine_effects
+    ├── green_screen.py # replace_background (green or blue screen)
     ├── lut.py         # apply_lut (.cube colour looks)
     │                  # (D-025, D-026)
     ├── outputs.py     # list_output_files, get_output_info, delete_output,

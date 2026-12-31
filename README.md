@@ -9,7 +9,7 @@ shell commands.
 
 ## Feature highlights
 
-- **61 tools across 9 groups**: inspection, editing, effects, outputs,
+- **62 tools across 9 groups**: inspection, editing, effects, outputs,
   captions, composition, audio analysis, asset provenance, and timeline
   projects.
 - **Non-destructive by design**: input files are never modified or moved,
@@ -164,7 +164,7 @@ the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**61 tools** are implemented. Full specifications (parameters, returns,
+**62 tools** are implemented. Full specifications (parameters, returns,
   errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
 Groups, in registration order:
 
@@ -240,6 +240,7 @@ Groups, in registration order:
 | `wipe_video` | Join two clips with a transition (wipe, slide, fade, dissolve) |
 | `spotlight_video` | Freeze a frame, dim all but one detail, zoom to it and back, resume playback |
 | `annotate_video` | Freeze a frame, mute its colours, draw a circle or arrow with a label, resume playback |
+| `replace_background` | Replace a green or blue screen with a picture or video |
 
 **Analysis and repair**
 
@@ -304,7 +305,7 @@ Groups, in registration order:
 
 ## Status
 
-- **61 tools** registered across 9 groups.
+- **62 tools** registered across 9 groups.
 - GitHub Actions runs the test suite on Windows and Linux with Python 3.13,
   3.14, and 3.15.
 
