@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 57 tools are **implemented** and registered by `create_server()`
+All 58 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 57 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video` (composition), and `analyze_audio` (analysis), `register_asset`, `list_assets`,
+`annotate_video` (composition), `analyze_audio`, `find_cut_points` (analysis), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1077,6 +1077,48 @@ tempo is detected; `onsets` is the capped list of `{time, strength}` entries and
 
 **Errors:** path-safety violations; file not found; no audio stream; FFmpeg
 failure during decode.
+
+### `find_cut_points`
+
+Find natural places to cut in a video or audio file: shot changes in the
+picture and pauses in the sound. Read-only.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `path` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `min_pause` | number | `0.5` | Shortest pause to report, in seconds (0.2–60). |
+| `scene_threshold` | number | `7` | Lowest score to report (1–100). Lower finds more, but also fast motion. |
+
+```json
+{
+  "input": "input/footage/interview.mp4",
+  "duration_seconds": 16.0,
+  "scene_change_count": 1,
+  "scene_changes": [{"time": 8.0, "frame": 200, "score": 21.8}],
+  "pause_count": 2,
+  "pauses": [
+    {"start": 0.0, "end": 2.7, "duration": 2.7},
+    {"start": 6.75, "end": 10.2, "duration": 3.45}
+  ],
+  "truncated": false
+}
+```
+
+- **Shot changes** point at the first frame of the new shot. `frame` counts the
+  file's own frames, so it can be used as `source_in_frame` or
+  `source_out_frame` in a timeline; it is approximate for files with a variable
+  frame rate. Only hard cuts are found, not fades or dissolves. A camera flash
+  can be reported as a cut.
+- **Pauses** are detected by level, so quiet room noise is a pause, but
+  continuous music or traffic hides the pauses in speech. Times are accurate to
+  about 0.05 seconds. Soft word endings can fall inside a pause, so leave about
+  0.1 seconds on each side when cutting speech.
+- `scene_changes` is `null` without a picture, and `pauses` is `null` without
+  sound. Each list holds at most 500 entries; `truncated` tells when there were
+  more, and the counts are always complete.
+
+**Errors:** path-safety violations; file not found; not a video or audio file
+with a known duration; values out of range; FFmpeg failure.
 
 ---
 

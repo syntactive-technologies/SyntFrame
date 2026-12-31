@@ -23,6 +23,7 @@ from .tools import (
     captions,
     composite,
     compose_media,
+    cut_points,
     editing,
     effects,
     inspection,
@@ -73,6 +74,8 @@ SERVER_INSTRUCTIONS = (
     "resumes playback), or with annotate_video (one call freezes a frame, "
     "mutes its colours, draws a circle or arrow with an optional label, and "
     "resumes playback). "
+    "Find where to cut with find_cut_points (shot changes and pauses in the "
+    "sound). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
     "and loudness profile of any input's audio track) to plan cuts to the beat. "
     "Track provenance with the asset registry: register_asset links a file to "
@@ -118,6 +121,7 @@ def create_server() -> MCPServer:
     spotlight_video.register(server)
     annotate_video.register(server)
     analysis.register(server)
+    cut_points.register(server)
     registry.register(server)
     timeline.register(server)
     composite.register(server)

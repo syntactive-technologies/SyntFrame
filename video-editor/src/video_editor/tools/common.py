@@ -119,14 +119,14 @@ def _probe_duration(path: Path) -> float | None:
 # ---------------------------------------------------------------------------
 
 
-def _run_ffmpeg_or_raise(argv: list[str]) -> None:
-    """Run one render; renders are re-encodes, so the timeout is generous by
+def _run_ffmpeg_or_raise(argv: list[str]) -> str:
+    """Run one render and return its stdout; renders are re-encodes, so the timeout is generous by
     default and overridable via ``VIDEO_EDITOR_EDIT_TIMEOUT`` (config)."""
     dump_path = os.environ.get("VE_DUMP_ARGV")
     if dump_path:
         Path(dump_path).write_text(json.dumps(argv), encoding="utf-8")
     try:
-        runner.run_ffmpeg(argv, timeout=config.get_edit_timeout())
+        return runner.run_ffmpeg(argv, timeout=config.get_edit_timeout())
     except runner.FFmpegError as exc:
         raise ToolError(runner.error_message(exc)) from exc
     except config.ToolchainError as exc:

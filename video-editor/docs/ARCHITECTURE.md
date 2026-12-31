@@ -83,6 +83,7 @@ src/video_editor/
     ├── annotate_video.py # annotate_video (freeze, circle/arrow, label, resume)
     ├── freeze.py      # shared freeze timing, audio gap and render
     ├── analysis.py    # analyze_audio
+    ├── cut_points.py  # find_cut_points (shot changes and pauses)
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)
     └── timeline.py    # create/add/update/remove/add_track/build/list/get/

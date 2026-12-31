@@ -274,6 +274,9 @@ versioning follows semantic versioning once the first release is cut.
 - **Music ducking:** `compose_media` accepts `music.duck_db`, which lowers the
   music by that many decibels while the video's own audio is active and raises
   it again in pauses. New tests: `tests/test_ducking.py`.
+- **Cut points:** `find_cut_points` reports the shot changes and pauses in a
+  video or audio file, so an edit can be planned without guessing from preview
+  frames. New tests: `tests/test_cut_points.py`. The tool count is now 58.
 
 ### Fixed
 
