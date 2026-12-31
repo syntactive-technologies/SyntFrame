@@ -46,6 +46,7 @@ from .. import transitions
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
+    _SOUND_FROM_START,
     _VIDEO_ARGS,
     _probe_summary,
     _rel,
@@ -144,7 +145,10 @@ def _audio_chain(
     fade start is in the delayed stream's own timestamps, so it is the
     transition start for both tracks.
     """
-    parts = [f"[{index}:a]atrim=0:{_fmt(trim_end)},asetpts=PTS-STARTPTS"]
+    parts = [
+        f"[{index}:a]{_SOUND_FROM_START},"
+        f"atrim=0:{_fmt(trim_end)},asetpts=PTS-STARTPTS"
+    ]
     if delay_ms:
         parts.append(f"adelay={delay_ms}:all=1")
     if fade is not None:

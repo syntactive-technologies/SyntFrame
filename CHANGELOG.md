@@ -299,8 +299,10 @@ versioning follows semantic versioning once the first release is cut.
   New tests: `tests/test_timeline_transitions.py`. The tool count is now 63.
 
 ### Fixed
-- `render_composite` keeps sound that starts later than the picture in sync.
-  It played too early by that delay.
+- Sound that starts later than the picture stays in sync in `render_composite`,
+  `build_timeline` (trimmed clips), `wipe_video`, `overlay_video`,
+  `compose_media`, `set_speed`, `reverse_video`, and `combine_effects`. New
+  tests: `tests/test_late_sound.py`.
 - Files whose sound starts later than the picture: `analyze_audio`,
   `find_cut_points`, and `music.duck_db` were early by that delay.
 

@@ -39,6 +39,7 @@ from . import ducking
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
+    _SOUND_FROM_START,
     _VIDEO_ARGS,
     _probe_summary,
     _render_result,
@@ -562,7 +563,8 @@ def register(server: MCPServer) -> None:
                 audio_sources.append("[bgm]")
             else:
                 if has_audio:
-                    audio_sources.append("[0:a]")
+                    filters.append(f"[0:a]{_SOUND_FROM_START}[original]")
+                    audio_sources.append("[original]")
                 audio_sources.append("[bgm]")
         for spec in sfx_specs:
             label = f"[fx{spec['index']}]"
