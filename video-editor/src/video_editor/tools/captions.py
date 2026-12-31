@@ -31,11 +31,13 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import project
+from . import subtitles
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
     _VIDEO_ARGS,
-    _probe_duration,
+    _probe_summary,
+    _rel,
     _render_result,
     _resolve_input,
     _resolve_output,
@@ -468,7 +470,13 @@ def _wrap_text(text: str, max_chars: int) -> str:
     return "\n".join(lines)
 
 
-def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
+def _transform_text(text: str, mode: str) -> str:
+    return text if mode == "none" else getattr(text, mode)()
+
+
+def _parse_captions(
+    raw: Any, duration: float, name: str = "captions"
+) -> list[dict[str, Any]]:
     """Validate the ``captions`` list and normalize every caption.
 
     *start*/*end* (or *start*/*duration*) are seconds; *end* is clamped to
@@ -480,7 +488,7 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
         raise ToolError("captions must be a non-empty list of caption objects")
     parsed: list[dict[str, Any]] = []
     for index, item in enumerate(raw):
-        label = f"captions[{index}]"
+        label = f"{name}[{index}]"
         if not isinstance(item, dict):
             raise ToolError(f"{label} must be an object, got {type(item).__name__}")
         if "effects" in item:
@@ -522,12 +530,7 @@ def _parse_captions(raw: Any, duration: float) -> list[dict[str, Any]]:
                 f"{label}.text_transform must be one of "
                 f"{', '.join(_TEXT_TRANSFORMS)}, got {text_transform!r}"
             )
-        if text_transform == "upper":
-            text = text.upper()
-        elif text_transform == "lower":
-            text = text.lower()
-        elif text_transform == "title":
-            text = text.title()
+        text = _transform_text(text, text_transform)
         if item.get("max_chars_per_line") is not None:
             max_chars = _check_int(
                 item.get("max_chars_per_line"),
@@ -830,8 +833,21 @@ def _slide_terms(caption: dict[str, Any]) -> str:
     return terms
 
 
+def _caption_x(caption: dict[str, Any]) -> str:
+    return _x_expression(
+        caption.get("halign", "center"),
+        caption.get("margin_x", 0),
+        caption.get("offset_x", 0),
+    ) + _slide_terms(caption)
+
+
 def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
-    """Build one drawtext filter for *caption*.
+    """Build one drawtext filter for *caption*."""
+    return "drawtext=" + ":".join(_drawtext_parts(caption, halo=halo))
+
+
+def _drawtext_parts(caption: dict[str, Any], *, halo: bool = False) -> list[str]:
+    """The options of the drawtext filter for *caption*.
 
     With ``halo=True`` the filter draws only the softened shadow layer used
     to approximate ``shadow_blur`` (drawtext shadows are hard-edged, so the
@@ -841,11 +857,7 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
     Both passes share the same position and fade so the shadow tracks the
     text exactly.
     """
-    x_expression = _x_expression(
-        caption.get("halign", "center"),
-        caption.get("margin_x", 0),
-        caption.get("offset_x", 0),
-    ) + _slide_terms(caption)
+    x_expression = _caption_x(caption)
     y_expression = _y_expression(
         caption.get("align", "bottom"),
         caption.get("margin_y", 0),
@@ -877,7 +889,7 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
         ]
         if alpha:
             parts.append(f"alpha='{alpha}'")
-        return "drawtext=" + ":".join(parts)
+        return parts
 
     parts = [
         f"fontfile={_quote(caption['font'].as_posix())}",
@@ -905,7 +917,7 @@ def _drawtext_filter(caption: dict[str, Any], *, halo: bool = False) -> str:
             f"boxcolor={_quote(caption['box_color'])}",
             f"boxborderw={caption.get('box_padding', 12)}",
         ]
-    return "drawtext=" + ":".join(parts)
+    return parts
 
 
 def _drawtext_filters(caption: dict[str, Any]) -> list[str]:
@@ -914,6 +926,108 @@ def _drawtext_filters(caption: dict[str, Any]) -> list[str]:
     if caption.get("shadow", False) and caption.get("shadow_blur", 0) > 0:
         filters.append(_drawtext_filter(caption, halo=True))
     filters.append(_drawtext_filter(caption))
+    return filters
+
+
+# Fields that come from the subtitle file itself.
+_CUE_KEYS = {"text", "start", "end", "duration"}
+
+
+def _parse_subtitles(
+    path: Path, style: Any, duration: float, video: dict[str, Any]
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Captions for a subtitle file, plus how many cues were used and skipped.
+
+    All captions share one style. Without explicit values the text size
+    follows the size of the picture, and only lines that would not fit are
+    wrapped.
+    """
+    if style is None:
+        style = {}
+    if not isinstance(style, dict):
+        raise ToolError(f"subtitle_style must be an object, got {type(style).__name__}")
+    fixed = _CUE_KEYS & set(style)
+    if fixed:
+        raise ToolError(
+            f"subtitle_style cannot set {', '.join(sorted(fixed))}; the "
+            "subtitle file provides them"
+        )
+    width, height = video["width"], video["height"]
+    if video.get("rotation", 0) % 180:
+        width, height = height, width
+    preset = _CAPTION_PRESETS.get(str(style.get("preset")), {})
+    if style.get("size") is None and "size" not in preset:
+        style = {**style, "size": max(round(min(width, height) / 18), 8)}
+    base = _parse_captions(
+        [{**style, "text": "x", "start": 0, "end": duration}],
+        duration, "subtitle_style",
+    )[0]
+    base["text_align"] = {"left": "L", "center": "C", "right": "R"}[base["halign"]]
+
+    cues = subtitles.read_srt(path)
+    usable = [
+        cue._replace(end=min(cue.end, duration)) for cue in cues
+        if cue.text and cue.start < min(cue.end, duration)
+    ]
+    if not usable:
+        raise ToolError(
+            f"{path.name} has no subtitle that falls inside the video "
+            f"({duration:.2f}s)"
+        )
+
+    limit = style.get("max_chars_per_line")
+    # An average letter is about half as wide as the text is high.
+    fitting = max(int(width * 0.88 / (base["size"] * 0.55)), 4)
+    captions = []
+    for cue in subtitles.without_overlaps(usable):
+        if not cue.text:
+            continue
+        text = _transform_text(cue.text, style.get("text_transform", "none"))
+        if limit is not None:
+            text = _wrap_text(text, int(limit))
+        else:
+            text = "\n".join(
+                _wrap_text(line, fitting) if len(line) > fitting else line
+                for line in text.split("\n")
+            )
+        caption = {**base, "text": text, "start": cue.start, "end": cue.end}
+        for field in ("fade_in", "fade_out", "slide_in", "slide_out"):
+            # Short subtitles get a shorter effect instead of an error.
+            caption[field] = min(base[field], (cue.end - cue.start) / 2)
+        captions.append(caption)
+    return captions, len(usable), len(cues) - len(usable)
+
+
+def _subtitle_filters(captions: list[dict[str, Any]], tmp_dir: Path) -> list[str]:
+    """One drawtext (two with a blurred shadow) that shows all *captions*."""
+    layers = [("drawtext@subtitles", False)]
+    if captions[0]["shadow"] and captions[0]["shadow_blur"] > 0:
+        layers.insert(0, ("drawtext@subtitles_halo", True))
+
+    entries = []
+    for caption in captions:
+        options = {"text": caption["text"]}
+        slide = _slide_terms(caption)
+        if slide:
+            options["x"] = _caption_x(caption)
+        alpha = _alpha_expression(caption)
+        if alpha:
+            options["alpha"] = alpha
+        entries.append((caption["start"], caption["end"], options))
+    command_path = tmp_dir / "subtitles.cmd"
+    command_path.write_bytes(
+        subtitles.commands(entries, [name for name, _ in layers]).encode("utf-8")
+    )
+
+    filters = [f"sendcmd=f={_quote(command_path.as_posix())}"]
+    for name, halo in layers:
+        # Same options as a single caption, except those the commands set.
+        full = _drawtext_parts({**captions[0], "text_path": command_path}, halo=halo)
+        parts = [
+            part for part in full if not part.startswith(("textfile=", "enable="))
+        ]
+        parts += ["text=x", "enable=0", f"text_align={captions[0]['text_align']}"]
+        filters.append(f"{name}=" + ":".join(parts))
     return filters
 
 
@@ -958,7 +1072,14 @@ def register(server: MCPServer) -> None:
             "(degrees, -180..180, default 0; must be 0 — this FFmpeg "
             "build's drawtext has no rotation option). The 'effects' key "
             "is reserved "
-            "for a future release and is rejected today. The video is re-encoded "
+            "for a future release and is rejected today. "
+            "'subtitle_file' burns in an .srt file instead of, or together "
+            "with, 'captions' (at least one is required). Its times and texts "
+            "come from the file; 'subtitle_style' is an optional object with "
+            "any of the caption fields above except text/start/end/duration, "
+            "applied to every subtitle. Without a 'size' the text is sized to "
+            "the picture and long lines are wrapped to fit. Subtitles after "
+            "the end of the video are skipped. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is preserved. "
             "Inputs must live under input/footage/ or input/resources/"
             "<category>/, or output/ (earlier renders chain in). Output is "
@@ -972,17 +1093,34 @@ def register(server: MCPServer) -> None:
         # framework's argument validation reject bad shapes with a raw pydantic
         # dump. ``_parse_captions`` below validates the same contract and
         # raises friendly ToolErrors instead (see the tool description).
-        captions: Any,
+        captions: Any = None,
         output_name: str | None = None,
+        subtitle_file: str | None = None,
+        subtitle_style: Any = None,
     ) -> dict[str, Any]:
         resolved = _resolve_input(input)
-        duration = _probe_duration(resolved)
+        summary = _probe_summary(resolved)
+        duration = summary["format"].get("duration_seconds")
         if duration is None:
             raise ToolError(
                 f"could not determine the duration of {resolved.name}; "
                 "caption timing needs a probed duration"
             )
-        parsed = _parse_captions(captions, duration)
+        if subtitle_file is None:
+            if subtitle_style is not None:
+                raise ToolError("subtitle_style needs a subtitle_file")
+            if captions is None:
+                raise ToolError("provide captions, a subtitle_file, or both")
+        parsed = [] if captions is None else _parse_captions(captions, duration)
+        cues: list[dict[str, Any]] = []
+        used = skipped = 0
+        if subtitle_file is not None:
+            if not summary["video"]:
+                raise ToolError(f"{resolved.name} has no video stream")
+            srt_path = _resolve_input(subtitle_file)
+            cues, used, skipped = _parse_subtitles(
+                srt_path, subtitle_style, duration, summary["video"][0]
+            )
 
         def _raw_end(raw: dict[str, Any]) -> float:
             # ``end`` may have been expressed as ``start`` + ``duration``.
@@ -991,7 +1129,7 @@ def register(server: MCPServer) -> None:
             return float(raw["start"]) + float(raw["duration"])
 
         clamped = any(
-            caption["end"] < _raw_end(raw) for caption, raw in zip(parsed, captions)
+            caption["end"] < _raw_end(raw) for caption, raw in zip(parsed, captions or ())
         )
 
         out_path = _resolve_output(output_name, default=_default_name(resolved))
@@ -1004,9 +1142,9 @@ def register(server: MCPServer) -> None:
                 text_path = tmp_dir / f"caption_{index}.txt"
                 _write_text(text_path, caption["text"])
                 caption["text_path"] = text_path
-            filtergraph = ",".join(
-                f for c in parsed for f in _drawtext_filters(c)
-            )
+            filters = _subtitle_filters(cues, tmp_dir) if cues else []
+            filters += [f for c in parsed for f in _drawtext_filters(c)]
+            filtergraph = ",".join(filters)
             argv = [
                 "-hide_banner", "-loglevel", "error", "-n",
                 "-i", str(resolved),
@@ -1027,7 +1165,10 @@ def register(server: MCPServer) -> None:
                     pass
 
         result = _render_result(resolved, out_path, tool="add_captions")
-        result["caption_count"] = len(parsed)
+        result["caption_count"] = len(parsed) + used
+        if subtitle_file is not None:
+            result["subtitle_file"] = _rel(srt_path)
+            result["subtitles_skipped"] = skipped
         if clamped:
             result["end_clamped_to_duration"] = True
         return result

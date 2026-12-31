@@ -75,6 +75,7 @@ src/video_editor/
     ├── outputs.py     # list_output_files, get_output_info, delete_output,
     │                  # rename_output (M4)
     ├── captions.py    # add_captions (drawtext burn-in)
+    ├── subtitles.py   # .srt files for add_captions
     ├── compose_media.py # compose_media (music / SFX / image overlays)
     ├── ducking.py     # music ducking for compose_media
     ├── overlay_video.py # overlay_video (video-on-video PiP, D-024)

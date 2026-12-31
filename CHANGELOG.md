@@ -277,6 +277,10 @@ versioning follows semantic versioning once the first release is cut.
 - **Cut points:** `find_cut_points` reports the shot changes and pauses in a
   video or audio file, so an edit can be planned without guessing from preview
   frames. New tests: `tests/test_cut_points.py`. The tool count is now 58.
+- **Subtitle files:** `add_captions` accepts an `.srt` file as `subtitle_file`,
+  with one optional `subtitle_style` for all its lines. `get_media_info` now
+  reports the `rotation` of video that is stored sideways. New tests:
+  `tests/test_subtitles.py`.
 
 ### Fixed
 
