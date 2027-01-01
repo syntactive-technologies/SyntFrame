@@ -20,9 +20,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .. import titles
 from ..layout import POSITIONS
 from .annotate_video import _label_font
-from .captions import _check_color, _quote, _resolve_font, _write_text
+from .captions import _check_color, _resolve_font
 from .common import _run_ffmpeg_or_raise
 from .composite_graph import _format_fps, _format_seconds
+from .drawn_text import Pen
 
 _MARGIN = 0.06  # of the frame, on each side
 _FILL = 0.97  # of the free width: words are measured one by one
@@ -33,11 +34,9 @@ _LINE = 1.2  # distance between lines, relative to the size
 _PAD_X, _PAD_Y = 0.5, 0.35  # space in the box around the text, likewise
 _FADE = 0.4  # seconds to appear, and to disappear
 _SLIDE = 0.04  # of the frame width
-_BATCH = 40  # texts per command, which Windows limits in length
 _SAMPLE = "Hg"  # shows how far letters reach up and down
 
 _ALPHA_RE = re.compile(r"(?:#|0x)[0-9a-fA-F]{6}([0-9a-fA-F]{2})")
-_BBOX_RE = re.compile(r"^frame:(\d+)|lavfi\.bbox\.(x1|y1|w|h)=(\d+)", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -51,68 +50,6 @@ class TitleImage:
     start_frame: int
     end_frame: int
     animation: str
-
-
-@dataclass(frozen=True)
-class _Ink:
-    """Where drawn text shows, in pixels from the point it is drawn at."""
-
-    x: int
-    y: int
-    width: int
-    height: int
-
-
-class _Pen:
-    """One font at any size, with its texts stored in files for drawtext."""
-
-    def __init__(self, font: Path | None, tmp_dir: Path) -> None:
-        self.font, self.tmp_dir = font, tmp_dir
-
-    def drawtext(self, text: str, size: int, x: int, y: int) -> str:
-        path = self.tmp_dir / f"t{len(list(self.tmp_dir.glob('t*.txt')))}.txt"
-        _write_text(path, text)
-        font = f"fontfile={_quote(self.font.as_posix())}:" if self.font else ""
-        return (
-            f"drawtext={font}textfile={_quote(path.as_posix())}:expansion=none"
-            f":fontsize={size}:fontcolor=white:y_align=font:x={x}:y={y}"
-        )
-
-    def measure(self, texts: list[str], size: int) -> dict[str, _Ink]:
-        """Draw every text on a frame of its own and see which pixels change."""
-        found: dict[str, _Ink] = {}
-        texts = list(dict.fromkeys(texts))
-        for first in range(0, len(texts), _BATCH):
-            batch = texts[first:first + _BATCH]
-            width = (max(map(len, batch)) * 2 + 4) * size
-            filters = [
-                self.drawtext(text, size, size, size) + f":enable='eq(n,{index})'"
-                for index, text in enumerate(batch)
-            ]
-            report = _run_ffmpeg_or_raise([
-                "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                "-i", f"color=black:s={width}x{4 * size}:r=25",
-                "-vf", ",".join(
-                    ["format=gbrp", *filters, "bbox", "metadata=print:file=-"]
-                ),
-                "-frames:v", str(len(batch)), "-f", "null", "-",
-            ])
-            boxes: dict[int, dict[str, int]] = {}
-            frame = 0
-            for match in _BBOX_RE.finditer(report):
-                if match[1] is not None:
-                    frame = int(match[1])
-                else:
-                    boxes.setdefault(frame, {})[match[2]] = int(match[3])
-            for index, text in enumerate(batch):
-                box = boxes.get(index)
-                if box is None:  # nothing visible
-                    found[text] = _Ink(0, 0, 0, 0)
-                else:
-                    found[text] = _Ink(
-                        box["x1"] - size, box["y1"] - size, box["w"], box["h"]
-                    )
-        return found
 
 
 def _paragraphs(text: str) -> list[list[str]]:
@@ -171,7 +108,7 @@ def draw(
         bold = regular = _resolve_font(title["font"], f"{name}: font")
     tmp_dir = tmp_dir / f"title_{index}"
     tmp_dir.mkdir()
-    pens = [_Pen(bold, tmp_dir), _Pen(regular, tmp_dir)]
+    pens = [Pen(bold, tmp_dir), Pen(regular, tmp_dir)]
     blocks = [_paragraphs(title["text"]), _paragraphs(title["subtitle"])]
 
     # Measure the words once. Their widths grow with the size, so the rest is

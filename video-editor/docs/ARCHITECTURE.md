@@ -82,6 +82,7 @@ src/video_editor/
     ├── captions.py    # add_captions (drawtext burn-in)
     ├── speech.py      # create_subtitles (speech to .srt)
     ├── speech_worker.py # runs the speech recognition in its own process
+    ├── drawn_text.py  # measures text; draws lines apart for FFmpeg 8.0
     ├── subtitles.py   # .srt files for add_captions
     ├── compose_media.py # compose_media (music / SFX / image overlays)
     ├── ducking.py     # music ducking for compose_media

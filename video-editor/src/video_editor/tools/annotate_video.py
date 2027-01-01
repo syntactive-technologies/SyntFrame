@@ -25,11 +25,11 @@ from .. import timing
 from .captions import (
     _check_color,
     _make_tmp_dir,
-    _quote,
     _resolve_font,
     _wrap_text,
 )
 from .common import _resolve_input, _resolve_output
+from .drawn_text import Pen, _quote, blocks, breaks_show
 from .effects import _default_name
 from .freeze import Freeze, in_range, plan_freeze, render_freeze
 
@@ -148,16 +148,37 @@ def _label_filter(
     text_path: Path, font: Path | None, position: tuple[str, str],
     side: int, alpha: str,
 ) -> str:
-    parts = [
-        f"textfile={_quote(text_path.as_posix())}", "expansion=none",
-        f"fontsize={max(round(_FONT_SIZE * side), 8)}", "fontcolor=white",
-        "box=1", "boxcolor=black@0.6",
-        f"boxborderw={max(round(_GAP * side / 2), 2)}", "text_align=C",
-        f"x='{position[0]}'", f"y='{position[1]}'", f"alpha='{alpha}'",
-    ]
-    if font is not None:
-        parts.insert(0, f"fontfile={_quote(font.as_posix())}")
-    return "drawtext=" + ":".join(parts)
+    size = max(round(_FONT_SIZE * side), 8)
+
+    def drawn(path: Path, x: str, y: str, *options: str) -> str:
+        parts = [
+            f"textfile={_quote(path.as_posix())}", "expansion=none",
+            f"fontsize={size}", f"x='{x}'", f"y='{y}'", f"alpha='{alpha}'", *options,
+        ]
+        if font is not None:
+            parts.insert(0, f"fontfile={_quote(font.as_posix())}")
+        return "drawtext=" + ":".join(parts)
+
+    white = "fontcolor=white"
+    box = ["box=1", "boxcolor=black@0.6", f"boxborderw={max(round(_GAP * side / 2), 2)}"]
+    x, y = position
+    text = "\n".join(text_path.read_text(encoding="utf-8").splitlines())
+    if "\n" not in text or not breaks_show(font, text_path.parent):
+        return drawn(text_path, x, y, white, *box, "text_align=C")
+    pen = Pen(font, text_path.parent)
+    block = blocks(pen, [text], size)[text]
+    return ",".join([
+        drawn(
+            pen.store(block.widest), block.x(x, 0),
+            y.replace("text_h", str(block.height)),
+            "fontcolor=black@0", *box, "y_align=font", f"boxh={block.height}",
+        ),
+        *(
+            drawn(pen.store(line), block.x(x, 0.5), block.y(y, index),
+                  white, "y_align=font")
+            for index, line in enumerate(block.lines) if line
+        ),
+    ])
 
 
 def _effect(

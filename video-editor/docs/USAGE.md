@@ -187,7 +187,6 @@ See `MCP_TOOLS.md` for the full tool reference.
 | `path escapes project root` | Use a path within the project root. For source media, use a relative path under `input/`. |
 | `output exists` | The server refuses to overwrite existing files (D-003). Choose a new `output_name` or remove the old output yourself. |
 | `font '...' not found` on Linux | Run `fc-list : family` for the installed names. Named fonts need the `fc-match` command (package `fontconfig`); a font file path always works. |
-| Small empty box at the end of a caption line | A bug in FFmpeg 8.0, which Ubuntu 26.04 packages. Use FFmpeg 8.1 or newer. |
 | `create_subtitles needs the optional package faster-whisper` | Run `python -m pip install -r requirements-speech.txt` in the server's environment, then restart the server. |
 | Truncation or missing audio in concatenation | Inspect the input streams with `get_media_info` and check the server logs. |
 | Server won't start under a host | Check the host logs, executable paths and environment. Run `python run_server.py` manually to inspect any startup traceback. |
