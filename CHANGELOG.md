@@ -330,6 +330,9 @@ versioning follows semantic versioning once the first release is cut.
   `build_timeline` (trimmed clips), `wipe_video`, `overlay_video`,
   `compose_media`, `set_speed`, `reverse_video`, and `combine_effects`. New
   tests: `tests/test_late_sound.py`.
+- `add_captions` and the labels of `annotate_video` no longer show a small empty
+  box at line breaks with FFmpeg 8.0, the version of Ubuntu 26.04. New tests:
+  `tests/test_line_breaks.py`.
 - Short colour codes such as `#FA0` work in `add_captions`, where they made the
   render fail, and in `annotate_video`, which refused them. Codes with a wrong
   number of digits are reported clearly.

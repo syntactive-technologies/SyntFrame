@@ -116,22 +116,25 @@ def _flatten(group: list[Cue]) -> list[Cue]:
 
 
 def commands(
-    entries: list[tuple[float, float, dict[str, str]]], targets: list[str]
+    entries: list[tuple[float, float, dict[str, dict[str, str]]]]
 ) -> str:
     """The ``sendcmd`` file that shows each entry from its start to its end.
 
-    An entry's last item holds the drawtext options that change with it.
-    *entries* must be in order and must not overlap.
+    An entry's last item holds, for every drawtext filter that it uses, the
+    options that change with it. *entries* must be in order and must not overlap.
     """
     lines = []
-    for index, (start, end, options) in enumerate(entries):
-        packed = ":".join(f"{key}={_escape(value)}" for key, value in options.items())
-        packed = packed.replace("'", "'\\''")
-        show = ", ".join(
-            f"{target} reinit '{packed}', {target} enable 1" for target in targets
-        )
-        lines.append(f"{start:.3f} {show};\n")
-        # Hiding at the moment the next text appears could hide that text.
+    for index, (start, end, targets) in enumerate(entries):
+        show = []
+        for target, options in targets.items():
+            packed = ":".join(f"{key}={_escape(value)}" for key, value in options.items())
+            packed = packed.replace("'", "'\\''")
+            show.append(f"{target} reinit '{packed}', {target} enable 1")
+        # Hiding at the moment the next text appears could hide that text, so
+        # then only the filters that it does not use are hidden.
+        if index and entries[index][0] - entries[index - 1][1] <= 0.0005:
+            show += [f"{t} enable 0" for t in entries[index - 1][2] if t not in targets]
+        lines.append(f"{start:.3f} {', '.join(show)};\n")
         if index + 1 == len(entries) or entries[index + 1][0] - end > 0.0005:
             hide = ", ".join(f"{target} enable 0" for target in targets)
             lines.append(f"{end:.3f} {hide};\n")

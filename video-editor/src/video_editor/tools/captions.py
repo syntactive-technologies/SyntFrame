@@ -43,6 +43,7 @@ from .common import (
     _resolve_output,
     _run_ffmpeg_or_raise,
 )
+from .drawn_text import Block, Pen, _quote, _write_text, blocks, breaks_show
 
 # Caption object fields accepted today. ``effects`` is intentionally absent:
 # it is reserved for a future per-caption effect release and rejected with a
@@ -227,15 +228,6 @@ def _make_tmp_dir() -> Path:
     raise ToolError(
         f"cannot create a writable temp directory for caption files: {last_error}"
     )
-
-
-def _write_text(path: Path, text: str) -> None:
-    """Write drawtext input with exactly one character per line break.
-
-    drawtext counts CR and LF as separate breaks, so a CRLF (which Windows
-    would write for every newline) shows up as an extra blank line.
-    """
-    path.write_bytes("\r".join(text.splitlines()).encode("utf-8"))
 
 
 def _windows_fonts_dir() -> Path:
@@ -738,18 +730,6 @@ def _parse_captions(
     return parsed
 
 
-def _quote(value: str) -> str:
-    """Single-quote a filtergraph option value.
-
-    Escapes ``\\``, ``'`` and ``:`` inside the quotes. The colon escape is
-    required for Windows drive-letter paths (``C:\\fonts\\arial.ttf``): some
-    FFmpeg filtergraph parsers treat an unescaped ``:`` as an option
-    separator even inside quotes, which breaks ``fontfile``/``textfile``.
-    """
-    escaped = value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-    return "'" + escaped + "'"
-
-
 def _shifted(base: str, delta: int) -> str:
     """Apply a pixel *delta* to an FFmpeg expression base, omitting zero."""
     if delta == 0:
@@ -926,8 +906,69 @@ def _drawtext_parts(caption: dict[str, Any], *, halo: bool = False) -> list[str]
     return parts
 
 
+def _halign_share(caption: dict[str, Any]) -> float:
+    return {"left": 0.0, "center": 0.5, "right": 1.0}[caption.get("halign", "center")]
+
+
+def _with(parts: list[str], **options: str) -> list[str]:
+    """*parts* with these options added, or replaced."""
+    kept = [part for part in parts if part.split("=", 1)[0] not in options]
+    return kept + [f"{name}={value}" for name, value in options.items()]
+
+
+def _caption_y(caption: dict[str, Any]) -> str:
+    return _y_expression(
+        caption.get("align", "bottom"),
+        caption.get("margin_y", 0),
+        caption.get("offset_y", 0),
+    )
+
+
+def _box_only(caption: dict[str, Any]) -> dict[str, Any]:
+    """*caption* with nothing visible but the box behind the text."""
+    return {**caption, "color": "black@0", "outline_width": 0, "shadow": False}
+
+
+def _separate_lines(caption: dict[str, Any], pen: Pen, block: Block) -> list[str]:
+    """The filters for *caption* with one drawtext for each line."""
+    x, y = _caption_x(caption), _caption_y(caption)
+
+    def lines(halo: bool) -> list[list[str]]:
+        # The lines of a caption start at the same point.
+        return [
+            _with(
+                _drawtext_parts(
+                    {**caption, "box_color": None, "text_path": pen.store(line)},
+                    halo=halo,
+                ),
+                y_align="font", x=f"'{block.x(x, 0)}'", y=f"'{block.y(y, index)}'",
+            )
+            for index, line in enumerate(block.lines) if line
+        ]
+
+    filters = []
+    if caption.get("shadow", False) and caption.get("shadow_blur", 0) > 0:
+        filters += lines(halo=True)
+    if caption["box_color"] is not None:
+        filters.append(_with(
+            _drawtext_parts({**_box_only(caption), "text_path": pen.store(block.widest)}),
+            y_align="font", boxh=str(block.height),
+            x=f"'{block.x(x, 0)}'", y=f"'{y.replace('text_h', str(block.height))}'",
+        ))
+    filters += lines(halo=False)
+    return ["drawtext=" + ":".join(parts) for parts in filters]
+
+
 def _drawtext_filters(caption: dict[str, Any]) -> list[str]:
     """Return the drawtext filters for *caption* (halo first, then main)."""
+    text = caption["text"]
+    if "\n" in text:
+        tmp_dir = caption["text_path"].parent
+        if breaks_show(caption["font"], tmp_dir):
+            pen = Pen(caption["font"], tmp_dir)
+            return _separate_lines(
+                caption, pen, blocks(pen, [text], caption["size"])[text]
+            )
     filters: list[str] = []
     if caption.get("shadow", False) and caption.get("shadow_blur", 0) > 0:
         filters.append(_drawtext_filter(caption, halo=True))
@@ -1003,7 +1044,14 @@ def _parse_subtitles(
 
 
 def _subtitle_filters(captions: list[dict[str, Any]], tmp_dir: Path) -> list[str]:
-    """One drawtext (two with a blurred shadow) that shows all *captions*."""
+    """One drawtext (two with a blurred shadow) that shows all *captions*.
+
+    With an FFmpeg that draws boxes at line breaks, one for every line.
+    """
+    if any("\n" in c["text"] for c in captions) and breaks_show(
+        captions[0]["font"], tmp_dir
+    ):
+        return _subtitle_line_filters(captions, tmp_dir)
     layers = [("drawtext@subtitles", False)]
     if captions[0]["shadow"] and captions[0]["shadow_blur"] > 0:
         layers.insert(0, ("drawtext@subtitles_halo", True))
@@ -1017,11 +1065,11 @@ def _subtitle_filters(captions: list[dict[str, Any]], tmp_dir: Path) -> list[str
         alpha = _alpha_expression(caption)
         if alpha:
             options["alpha"] = alpha
-        entries.append((caption["start"], caption["end"], options))
+        entries.append((
+            caption["start"], caption["end"], {name: options for name, _ in layers}
+        ))
     command_path = tmp_dir / "subtitles.cmd"
-    command_path.write_bytes(
-        subtitles.commands(entries, [name for name, _ in layers]).encode("utf-8")
-    )
+    command_path.write_bytes(subtitles.commands(entries).encode("utf-8"))
 
     filters = [f"sendcmd=f={_quote(command_path.as_posix())}"]
     for name, halo in layers:
@@ -1032,6 +1080,70 @@ def _subtitle_filters(captions: list[dict[str, Any]], tmp_dir: Path) -> list[str
         ]
         parts += ["text=x", "enable=0", f"text_align={captions[0]['text_align']}"]
         filters.append(f"{name}=" + ":".join(parts))
+    return filters
+
+
+def _subtitle_line_filters(
+    captions: list[dict[str, Any]], tmp_dir: Path
+) -> list[str]:
+    """Like :func:`_subtitle_filters`, with a drawtext for each line."""
+    first = captions[0]
+    pen = Pen(first["font"], tmp_dir)
+    measured = blocks(pen, [c["text"] for c in captions], first["size"])
+    count = max(len(block.lines) for block in measured.values())
+    # name -> (caption it draws, whether it is the soft shadow)
+    layers: dict[str, tuple[dict[str, Any], bool]] = {}
+    plain = {**first, "box_color": None}
+    boxed = first["box_color"] is not None
+    if first["shadow"] and first["shadow_blur"] > 0:
+        for index in range(count):
+            layers[f"drawtext@subtitles_halo{index}"] = (plain, True)
+    if boxed:
+        layers["drawtext@subtitles_box"] = (_box_only(first), False)
+    for index in range(count):
+        layers[f"drawtext@subtitles{index}"] = (plain, False)
+
+    entries = []
+    for caption in captions:
+        x, y = _caption_x(caption), _caption_y(caption)
+        common = {}
+        alpha = _alpha_expression(caption)
+        if alpha:
+            common["alpha"] = alpha
+        block = measured.get(caption["text"])
+        shown = {}
+        if block is None:
+            line = {**common, "text": caption["text"], "x": x, "y": y, "y_align": "text"}
+            box = {**line, "boxh": "0"}
+            lines = [line]
+        else:
+            across = _halign_share(caption)
+            lines = [
+                {**common, "text": text, "x": block.x(x, across),
+                 "y": block.y(y, index), "y_align": "font"}
+                for index, text in enumerate(block.lines)
+            ]
+            box = {
+                **common, "text": block.widest, "x": block.x(x, 0),
+                "y": y.replace("text_h", str(block.height)),
+                "y_align": "font", "boxh": str(block.height),
+            }
+        if boxed:
+            shown["drawtext@subtitles_box"] = box
+        for index, line in enumerate(lines):
+            if line["text"]:
+                for prefix in ("drawtext@subtitles_halo", "drawtext@subtitles"):
+                    if f"{prefix}{index}" in layers:
+                        shown[f"{prefix}{index}"] = line
+        entries.append((caption["start"], caption["end"], shown))
+    command_path = tmp_dir / "subtitles.cmd"
+    command_path.write_bytes(subtitles.commands(entries).encode("utf-8"))
+
+    filters = [f"sendcmd=f={_quote(command_path.as_posix())}"]
+    for name, (caption, halo) in layers.items():
+        full = _drawtext_parts({**caption, "text_path": command_path}, halo=halo)
+        parts = [part for part in full if not part.startswith("textfile=")]
+        filters.append(f"{name}=" + ":".join(_with(parts, text="x", enable="0")))
     return filters
 
 
