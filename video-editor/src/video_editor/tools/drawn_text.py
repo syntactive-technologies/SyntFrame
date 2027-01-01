@@ -78,6 +78,20 @@ class Pen:
 
     def measure(self, texts: list[str], size: int) -> dict[str, Ink]:
         """Where each text shows when drawn with ``y_align=font``."""
+        return self._measure(texts, size, size)
+
+    def widths(self, inks: dict[str, Ink], size: int) -> dict[str, int]:
+        """The ``text_w`` of each measured text: a bit more than its ink."""
+        texts = list(inks)
+        # Moved to the left by its own width, from a place that is far enough.
+        start = (max(map(len, texts)) * 2 + 2) * size
+        moved = self._measure(texts, size, f"{start}-text_w")
+        return {
+            text: start - size - (moved[text].x - ink.x) if ink.width else 0
+            for text, ink in inks.items()
+        }
+
+    def _measure(self, texts: list[str], size: int, x: int | str) -> dict[str, Ink]:
         texts = list(dict.fromkeys(texts))
         # One filter that gets another text for every frame.
         path = self.tmp_dir / f"measure{next(self._numbers)}.cmd"
@@ -86,7 +100,7 @@ class Pen:
             for index, text in enumerate(texts)
         ]).encode("utf-8"))
         # A textfile would win from the texts in the commands.
-        drawn = f"drawtext@text={self._options('text=x', size, size, size)}"
+        drawn = f"drawtext@text={self._options('text=x', size, x, size)}"
         inks = self._inks(
             [f"sendcmd=f={_quote(path.as_posix())}", drawn], len(texts),
             max(map(len, texts)), size,
@@ -175,13 +189,13 @@ def blocks(
     split = {text: text.split("\n") for text in texts if single or "\n" in text}
     if not split:
         return {}
-    inks = pen.measure([line for lines in split.values() for line in lines if line], size)
+    drawn = [line for lines in split.values() for line in lines if line]
+    inks = pen.measure(drawn, size)
+    widths = {"": 0, **pen.widths(inks, size)}
     inks[""] = Ink(0, 0, 0, 0)
     line_height = pen.line_height(size)
     found = {}
     for text, lines in split.items():
-        # The space at both sides of the letters counts as well.
-        widths = {line: inks[line].width + 2 * inks[line].x for line in lines}
         widest = max(lines, key=widths.__getitem__)
         top, last = inks[lines[0]].y, inks[lines[-1]]
         found[text] = Block(
