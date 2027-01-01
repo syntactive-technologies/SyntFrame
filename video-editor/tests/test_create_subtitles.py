@@ -94,6 +94,18 @@ def test_writes_a_file_that_add_captions_reads(call) -> None:
     assert burned["caption_count"] == 2
 
 
+def test_word_times(call) -> None:
+    payload = call("create_subtitles", {"input": CLIP, "word_times": True})
+    assert payload["subtitles"][0]["text"] == "Hello there, world."
+    path = project.PROJECT_ROOT / payload["output"]
+    assert path.read_text(encoding="utf-8").count("<00:00:0") == 5
+    first, second = subtitles.read_srt(path)
+    assert first.text == "Hello there, world."
+    assert [count for count, _ in first.words] == [0, 5, 11]
+    assert [time for _, time in first.words] == pytest.approx([1, 1.4, 1.8], abs=0.05)
+    assert [time for _, time in second.words] == pytest.approx([3, 3.4], abs=0.05)
+
+
 def test_first_use_downloads_the_model(call, monkeypatch) -> None:
     monkeypatch.setenv("FAKE_DOWNLOAD", "1")
     payload = call("create_subtitles", {"input": SOUND, "language": "nl",

@@ -234,7 +234,7 @@ Groups, in registration order:
 
 | Tool | Purpose |
 | --- | --- |
-| `add_captions` | Burn styled subtitles, written out or from an `.srt` file (per-caption font, size, color, outline, box, alignment) |
+| `add_captions` | Burn styled subtitles, written out or from an `.srt` file (per-caption font, size, color, outline, box, alignment), if wanted with the word being said in another color |
 
 **Composition**
 

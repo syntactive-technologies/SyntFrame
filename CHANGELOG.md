@@ -315,6 +315,10 @@ versioning follows semantic versioning once the first release is cut.
   `.srt` file for `add_captions`. It needs the optional
   `requirements-speech.txt`. New tests: `tests/test_create_subtitles.py`. The
   tool count is now 69.
+- **Word-by-word captions:** `create_subtitles` can write the time of each word
+  (`word_times`), and `add_captions` then shows the word being said in another
+  color (`highlight_color` in `subtitle_style`). New tests:
+  `tests/test_word_captions.py`.
 
 ### Fixed
 - Upright phone videos, which are stored sideways, keep their shape in

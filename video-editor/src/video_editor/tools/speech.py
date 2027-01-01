@@ -29,7 +29,7 @@ from .common import (
     _resolve_output,
     _run_ffmpeg_or_raise,
 )
-from .subtitles import Cue
+from .subtitles import Cue, letters
 
 # Name -> download size.
 MODELS = {
@@ -131,7 +131,11 @@ def make_cues(
         limit = groups[index + 1][0].start if index + 1 < len(groups) else duration
         end = max(group[-1].end + _LINGER, start + _MIN_SECONDS)
         end = max(min(end, limit), start + 0.05)
-        cues.append(Cue(start, end, wrap(group, length, lines) or _text(group)))
+        times = tuple(
+            (letters(_text(group[:position])), word.start)
+            for position, word in enumerate(group)
+        )
+        cues.append(Cue(start, end, wrap(group, length, lines) or _text(group), times))
     return cues
 
 
@@ -143,9 +147,23 @@ def _clock(seconds: float) -> str:
     )
 
 
-def format_srt(cues: list[Cue]) -> str:
+def _timed_text(cue: Cue) -> str:
+    """The text with the time in front of each word: <00:00:01,500>Hello."""
+    times = dict(cue.words)
+    result, count = "", 0
+    for letter in cue.text:
+        if not letter.isspace():
+            if count in times:
+                result += f"<{_clock(times[count])}>"
+            count += 1
+        result += letter
+    return result
+
+
+def format_srt(cues: list[Cue], word_times: bool = False) -> str:
     return "\n".join(
-        f"{number}\n{_clock(cue.start)} --> {_clock(cue.end)}\n{cue.text}\n"
+        f"{number}\n{_clock(cue.start)} --> {_clock(cue.end)}\n"
+        f"{_timed_text(cue) if word_times else cue.text}\n"
         for number, cue in enumerate(cues, start=1)
     )
 
@@ -209,6 +227,9 @@ def register(server: MCPServer) -> None:
             "are slower. language is a code such as en, nl or de; without it "
             "the language is detected. line_length (10-80 letters) defaults "
             "to what fits the picture, at most 42; lines is 1 or 2 (default). "
+            "word_times=true also writes the time of each word, for captions "
+            "that highlight the word being said (add_captions, subtitle_style "
+            "highlight_color); other players may show those times as text. "
             "Returns the language and the subtitles. Names and rare words are "
             "often wrong, so read the text and correct the file if needed. Do "
             "this after cutting and reframing, since the times and the line "
@@ -224,6 +245,7 @@ def register(server: MCPServer) -> None:
         model: str = "small",
         line_length: int | None = None,
         lines: int = 2,
+        word_times: bool = False,
         output_name: str | None = None,
     ) -> dict[str, Any]:
         if model not in MODELS:
@@ -261,7 +283,7 @@ def register(server: MCPServer) -> None:
             )
         cues = make_cues(words, line_length, lines, duration)
         with out_path.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(format_srt(cues))
+            file.write(format_srt(cues, word_times))
         asset_registry.register_render(out_path, [resolved], tool="create_subtitles")
         return {
             "input": _rel(resolved),
@@ -269,6 +291,7 @@ def register(server: MCPServer) -> None:
             "language": heard["language"],
             "language_confidence": heard["confidence"],
             "model": model,
+            "word_times": word_times,
             "subtitle_count": len(cues),
             "subtitles": [
                 {"start": round(cue.start, 2), "end": round(cue.end, 2),
