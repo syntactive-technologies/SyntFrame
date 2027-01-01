@@ -322,6 +322,8 @@ versioning follows semantic versioning once the first release is cut.
 - **Cutting to the beat:** `create_montage` finds the beats of a song and makes a
   montage that changes clip on them. New tests: `tests/test_create_montage.py`.
   The tool count is now 70.
+- **Quick previews:** `render_composite` with `preview` makes a small, rough
+  version of a timeline several times faster. New tests: `tests/test_preview.py`.
 
 ### Fixed
 - Upright phone videos, which are stored sideways, keep their shape in

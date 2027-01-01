@@ -357,11 +357,13 @@ def _placed_chain(
     offset_frames: int,
     hold: bool = False,
     frame: layouts.Box | None = None,
+    hd: bool | None = None,
 ) -> str:
     """Scale one layer to its place, keeping its transparency.
 
     *width* and *height* are those of the output. With *frame*, the layer is
-    put in a transparent picture of that part of the output.
+    put in a transparent picture of that part of the output. *hd* chooses the
+    colour standard for still images; by default the size of the output does.
     """
     box = _layer_box(layer, width=width, height=height)
     trim_spec = f"start={_format_seconds(layer.source_in_frame, layer.source_fps)}"
@@ -373,7 +375,8 @@ def _placed_chain(
         scale += ":force_original_aspect_ratio=increase"
     if layer.still:
         # Players read HD video as BT.709; FFmpeg would write BT.601.
-        hd = max(width, height) >= 1280 or min(width, height) > 576
+        if hd is None:
+            hd = max(width, height) >= 1280 or min(width, height) > 576
         scale += f":out_color_matrix={'bt709' if hd else 'bt601'}:out_range=tv"
     steps = [
         f"[{layer.input_index}:v]trim={trim_spec}",
@@ -403,7 +406,8 @@ def _placed_chain(
 
 
 def _joined_chain(
-    group: list[VideoLayer], *, project_fps: float, width: int, height: int, label: str
+    group: list[VideoLayer], *, project_fps: float, width: int, height: int,
+    label: str, hd: bool | None = None,
 ) -> tuple[list[str], int, int]:
     """Combine layers joined by transitions into one placed picture.
 
@@ -428,7 +432,7 @@ def _joined_chain(
             "hold": index < len(group) - 1,
         }
         if _is_placed(layer):
-            parts.append(_placed_chain(layer, **arguments, frame=frame))
+            parts.append(_placed_chain(layer, **arguments, frame=frame, hd=hd))
         else:
             chain = _layer_chain(layer, **arguments)
             if placed:
@@ -450,14 +454,17 @@ def _joined_chain(
     return parts, frame.x, frame.y
 
 
-def build_video_filter_graph(plan: CompositePlan, output: str = "vout") -> str:
+def build_video_filter_graph(
+    plan: CompositePlan, output: str = "vout", hd: bool | None = None
+) -> str:
     """Return the deterministic FFmpeg video ``filter_complex`` graph.
 
     The graph assumes the plan's inputs are supplied as ``-i`` arguments
     in ``input_index`` order and that the caller uses the final
     ``[vout]`` label, or *output* instead. It is video-only: audio inputs, volumes, and
     sample rates in the plan are ignored. Identical plans produce
-    byte-identical strings.
+    byte-identical strings. *hd* chooses the colour standard for still images
+    when the size of the output should not.
     """
     plan, layers = _validate_plan(plan)
     width, height = plan.output_width, plan.output_height
@@ -496,6 +503,7 @@ def build_video_filter_graph(plan: CompositePlan, output: str = "vout") -> str:
                     height=height,
                     label=layer_label,
                     offset_frames=group[0].timeline_start_frame,
+                    hd=hd,
                 )
             )
         elif len(group) == 1:
@@ -516,6 +524,7 @@ def build_video_filter_graph(plan: CompositePlan, output: str = "vout") -> str:
                 width=width,
                 height=height,
                 label=layer_label,
+                hd=hd,
             )
             parts.extend(chains)
         start = _format_seconds(group[0].timeline_start_frame, project_fps)

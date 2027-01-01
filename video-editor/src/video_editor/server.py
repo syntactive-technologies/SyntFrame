@@ -113,7 +113,7 @@ SERVER_INSTRUCTIONS = (
     "order with the same strategy as concatenate_videos), "
     "render_composite (composites the project as layers on a black canvas "
     "with mixed audio: overlaps across video tracks allowed, gaps render "
-    "black), "
+    "black; preview=true is a fast, small version to check the edit first), "
     "list_timeline_projects, get_timeline_project, and "
     "delete_timeline_project (project plans live under projects/; their "
     "renders go to output/). "

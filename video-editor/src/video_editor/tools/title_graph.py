@@ -11,7 +11,7 @@ box at a line break inside one.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +50,13 @@ class TitleImage:
     start_frame: int
     end_frame: int
     animation: str
+    scale: float = 1.0  # of the picture, when it is shown smaller than drawn
+
+    def shrink(self, scale: float) -> TitleImage:
+        """The same title in a frame that is *scale* times the size."""
+        return replace(
+            self, x=round(self.x * scale), y=round(self.y * scale), scale=scale
+        )
 
 
 def _paragraphs(text: str) -> list[list[str]]:
@@ -224,11 +231,12 @@ def _bold_or_plain() -> Path | None:
 
 def title_filters(
     images: list[TitleImage], *, first_input: int, fps: float,
-    width: int, height: int, source: str, output: str,
+    width: int, height: int, source: str, output: str, hd: bool | None = None,
 ) -> list[str]:
     """Filters that show the *images*, inputs from *first_input*, on [source]."""
     # Players read HD video as BT.709; FFmpeg would write BT.601.
-    hd = max(width, height) >= 1280 or min(width, height) > 576
+    if hd is None:
+        hd = max(width, height) >= 1280 or min(width, height) > 576
     filters = []
     previous = source
     for index, image in enumerate(images):
@@ -238,7 +246,9 @@ def title_filters(
         steps = [
             f"[{first_input + index}:v]setpts=PTS-STARTPTS+{start}/TB",
             f"fps={_format_fps(fps)}",
-            f"scale=out_color_matrix={'bt709' if hd else 'bt601'}:out_range=tv",
+            ("" if image.scale == 1 else
+             f"scale=ceil(iw*{image.scale:.6f}):ceil(ih*{image.scale:.6f}),")
+            + f"scale=out_color_matrix={'bt709' if hd else 'bt601'}:out_range=tv",
             "setsar=1", "format=yuva420p",
             f"tpad=stop={length}:stop_mode=clone", f"trim=end_frame={length}",
         ]

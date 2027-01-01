@@ -282,7 +282,7 @@ Groups, in registration order:
 | `set_timeline_transition` | Blend a clip into the next one: fade, wipe, slide, and more, with a sound crossfade |
 | `remove_timeline_clip` | Remove a clip; its id is retired and never reused |
 | `build_timeline` | Validate the project, then join the selected clips into one video |
-| `render_composite` | Render the project as layers: overlapping video tracks, gaps, and mixed audio |
+| `render_composite` | Render the project as layers: overlapping video tracks, gaps, and mixed audio; with a fast preview |
 | `list_timeline_projects` | List timeline projects with clip and build counts |
 | `get_timeline_project` | Full project document (tracks, clips, build history) |
 | `delete_timeline_project` | Delete a project plan; its renders are kept |

@@ -1836,12 +1836,18 @@ clips on different video tracks can overlap, and all audio is mixed. Use
   all clips are rendered, at the project's `fps`.
 - Always re-encoded (libx264 CRF 18 + AAC 192k). Each clip is probed again at
   render time, and the render is recorded in the project's build history.
+- **Previews:** `preview: true` is several times faster. Clips, titles,
+  transitions, sound, length and `fps` are the same, but the shorter side is at
+  most 360 pixels and the picture is rougher. Previews are named
+  `<project>_preview1.mp4`, 2, 3 and so on, and are left out of the build
+  history. Remove them with `delete_output`.
 
 | Param | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `name` | string | *(required)* | Project name. |
 | `clip_ids` | list[string] | *(all clips)* | Clips to render; must be non-empty and contain no duplicates. Order does not matter: tracks and `start_frame` decide the layering. |
 | `output_name` | string | *(none)* | Bare filename under `output/`; defaults to `<project>_composite.mp4`. Never overwritten. |
+| `preview` | boolean | `false` | Make a small, rough version to check the edit (see below). |
 
 **Returns:** the shared render result (see Conventions) plus `project`,
 `method` (`"composite"`), `clip_ids`, `plan` (`fps`, `output_width`,
