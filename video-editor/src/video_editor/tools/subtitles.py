@@ -21,6 +21,9 @@ _CLOCK = r"(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})"
 _TIMING_RE = re.compile(rf"\s*{_CLOCK}\s*-->\s*{_CLOCK}(?:\s.*)?")
 # Formatting that drawtext cannot show: <i>, <font ...>, {\an8} and the like.
 _TAG_RE = re.compile(r"</?(?:b|i|u|s|font)\b[^<>]*>|\{\\[^{}]*\}", re.IGNORECASE)
+# The time at which the next word is said, as create_subtitles can write it.
+_WORD_TIME_RE = re.compile(rf"<{_CLOCK}>")
+_MARK = "\ue000"  # stands in for a word time; not a real letter
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -28,6 +31,14 @@ class Cue(NamedTuple):
     start: float
     end: float
     text: str
+    # Word times: (letters before the word, seconds). Spaces do not count, so
+    # that wrapping the text does not change them.
+    words: tuple[tuple[int, float], ...] = ()
+
+
+def letters(text: str) -> int:
+    """Length of *text* without spaces and line breaks."""
+    return len("".join(text.split()))
 
 
 def read_srt(path: Path) -> list[Cue]:
@@ -73,7 +84,7 @@ def parse_srt(content: str, name: str) -> list[Cue]:
             stop -= 1
         cues.append(Cue(
             _seconds(clock[:4]), _seconds(clock[4:]),
-            _clean("\n".join(lines[index + 1:stop])),
+            *_split_words("\n".join(lines[index + 1:stop])),
         ))
     return cues
 
@@ -82,6 +93,20 @@ def _seconds(clock: tuple[str | None, ...]) -> float:
     hours, minutes, seconds, fraction = clock
     whole = int(hours or 0) * 3600 + int(minutes or 0) * 60 + int(seconds or 0)
     return whole + int((fraction or "0").ljust(3, "0")) / 1000
+
+
+def _split_words(text: str) -> tuple[str, tuple[tuple[int, float], ...]]:
+    """The text that shows, and the word times that were in it."""
+    times = [_seconds(match.groups()) for match in _WORD_TIME_RE.finditer(text)]
+    if not times:
+        return _clean(text), ()
+    marked = _clean(_WORD_TIME_RE.sub(_MARK, text.replace(_MARK, "")))
+    before = marked.split(_MARK)[:-1]
+    words, count = [], 0
+    for part, time in zip(before, times):
+        count += letters(part)
+        words.append((count, time))
+    return _clean(marked.replace(_MARK, "")), tuple(words)
 
 
 def _clean(text: str) -> str:
@@ -107,12 +132,47 @@ def _flatten(group: list[Cue]) -> list[Cue]:
     if len(group) < 2:
         return group
     times = sorted({time for cue in group for time in (cue.start, cue.end)})
-    return [
-        Cue(start, end, "\n".join(
-            cue.text for cue in group if cue.start <= start and cue.end >= end
-        ))
-        for start, end in zip(times, times[1:])
+    result = []
+    for start, end in zip(times, times[1:]):
+        shown = [cue for cue in group if cue.start <= start and cue.end >= end]
+        words, count = [], 0
+        for cue in shown:
+            words += [(count + position, time) for position, time in cue.words]
+            count += letters(cue.text)
+        result.append(
+            Cue(start, end, "\n".join(cue.text for cue in shown), tuple(words))
+        )
+    return result
+
+
+def spoken(cue: Cue, text: str) -> list[tuple[float, float, list[tuple[int, int, int]]]]:
+    """When each word of *cue* is said, and where it is in *text*.
+
+    *text* is the text of the cue after wrapping. A word is given as line,
+    first letter and end; one that was split over lines has several of those.
+    It lasts until the next word starts.
+    """
+    places = [
+        (number, column)
+        for number, line in enumerate(text.split("\n"))
+        for column, letter in enumerate(line) if not letter.isspace()
     ]
+    order = sorted({position for position, _ in cue.words})
+    until = dict(zip(order, [*order[1:], len(places)]))
+    timed = sorted(cue.words, key=lambda word: word[1])
+    found = []
+    for index, (position, time) in enumerate(timed):
+        start = max(time, cue.start)
+        end = min(timed[index + 1][1] if index + 1 < len(timed) else cue.end, cue.end)
+        parts: dict[int, list[int]] = {}
+        for number, column in places[position:until[position]]:
+            parts.setdefault(number, []).append(column)
+        if end - start > 0.0005 and parts:
+            found.append((start, end, [
+                (number, columns[0], columns[-1] + 1)
+                for number, columns in parts.items()
+            ]))
+    return found
 
 
 def commands(

@@ -999,6 +999,10 @@ def _parse_subtitles(
             f"subtitle_style cannot set {', '.join(sorted(fixed))}; the "
             "subtitle file provides them"
         )
+    style = dict(style)
+    highlight = style.pop("highlight_color", None)
+    if highlight is not None:
+        highlight = _check_color(highlight, "subtitle_style.highlight_color")
     width, height = video["width"], video["height"]
     preset = _CAPTION_PRESETS.get(str(style.get("preset")), {})
     if style.get("size") is None and "size" not in preset:
@@ -1007,6 +1011,7 @@ def _parse_subtitles(
         [{**style, "text": "x", "start": 0, "end": duration}],
         duration, "subtitle_style",
     )[0]
+    base["highlight_color"] = highlight
     base["text_align"] = {"left": "L", "center": "C", "right": "R"}[base["halign"]]
 
     cues = subtitles.read_srt(path)
@@ -1020,6 +1025,12 @@ def _parse_subtitles(
             f"({duration:.2f}s)"
         )
 
+    if highlight is not None and not any(cue.words for cue in usable):
+        raise ToolError(
+            f"highlight_color needs the time of each word, which {path.name} does "
+            "not have; make the file with create_subtitles and word_times=true"
+        )
+
     limit = style.get("max_chars_per_line")
     # An average letter is about half as wide as the text is high.
     fitting = max(int(width * 0.88 / (base["size"] * 0.55)), 4)
@@ -1027,7 +1038,8 @@ def _parse_subtitles(
     for cue in subtitles.without_overlaps(usable):
         if not cue.text:
             continue
-        text = _transform_text(cue.text, style.get("text_transform", "none"))
+        mode = style.get("text_transform", "none")
+        text = _transform_text(cue.text, mode)
         if limit is not None:
             text = _wrap_text(text, int(limit))
         else:
@@ -1036,6 +1048,10 @@ def _parse_subtitles(
                 for line in text.split("\n")
             )
         caption = {**base, "text": text, "start": cue.start, "end": cue.end}
+        if highlight is not None:
+            if len(text) != len(cue.text):
+                cue = _transformed_words(cue, mode)
+            caption["spoken"] = subtitles.spoken(cue, text)
         for field in ("fade_in", "fade_out", "slide_in", "slide_out"):
             # Short subtitles get a shorter effect instead of an error.
             caption[field] = min(base[field], (cue.end - cue.start) / 2)
@@ -1043,13 +1059,27 @@ def _parse_subtitles(
     return captions, len(usable), len(cues) - len(usable)
 
 
+def _transformed_words(cue: subtitles.Cue, mode: str) -> subtitles.Cue:
+    """*cue* with its word times moved along with letters that became longer.
+
+    In capitals, for example, the German sharp s turns into two letters.
+    """
+    solid = "".join(cue.text.split())
+    return cue._replace(words=tuple(
+        (len(_transform_text(solid[:position], mode)), time)
+        for position, time in cue.words
+    ))
+
+
 def _subtitle_filters(captions: list[dict[str, Any]], tmp_dir: Path) -> list[str]:
     """One drawtext (two with a blurred shadow) that shows all *captions*.
 
-    With an FFmpeg that draws boxes at line breaks, one for every line.
+    With an FFmpeg that draws boxes at line breaks, one for every line. The
+    same goes for highlighted words, which need to know where the lines are.
     """
-    if any("\n" in c["text"] for c in captions) and breaks_show(
-        captions[0]["font"], tmp_dir
+    if captions[0]["highlight_color"] is not None or (
+        any("\n" in c["text"] for c in captions)
+        and breaks_show(captions[0]["font"], tmp_dir)
     ):
         return _subtitle_line_filters(captions, tmp_dir)
     layers = [("drawtext@subtitles", False)]
@@ -1089,7 +1119,10 @@ def _subtitle_line_filters(
     """Like :func:`_subtitle_filters`, with a drawtext for each line."""
     first = captions[0]
     pen = Pen(first["font"], tmp_dir)
-    measured = blocks(pen, [c["text"] for c in captions], first["size"])
+    highlight = first["highlight_color"] is not None
+    measured = blocks(
+        pen, [c["text"] for c in captions], first["size"], single=highlight
+    )
     count = max(len(block.lines) for block in measured.values())
     # name -> (caption it draws, whether it is the soft shadow)
     layers: dict[str, tuple[dict[str, Any], bool]] = {}
@@ -1119,8 +1152,9 @@ def _subtitle_line_filters(
         else:
             across = _halign_share(caption)
             lines = [
-                {**common, "text": text, "x": block.x(x, across),
-                 "y": block.y(y, index), "y_align": "font"}
+                {**common, "text": text, "y": block.y(y, index), "y_align": "font",
+                 "x": block.line_x(x, across, index) if highlight
+                 else block.x(x, across)}
                 for index, text in enumerate(block.lines)
             ]
             box = {
@@ -1144,7 +1178,58 @@ def _subtitle_line_filters(
         full = _drawtext_parts({**caption, "text_path": command_path}, halo=halo)
         parts = [part for part in full if not part.startswith("textfile=")]
         filters.append(f"{name}=" + ":".join(_with(parts, text="x", enable="0")))
+    if highlight:
+        filters += _highlight_filters(captions, measured, pen)
     return filters
+
+
+def _highlight_filters(
+    captions: list[dict[str, Any]], measured: dict[str, Block], pen: Pen
+) -> list[str]:
+    """Draw the word that is being said again, in another colour."""
+    first = captions[0]
+    # The end of a line up to and including a word shows where that word is.
+    texts = []
+    for caption in captions:
+        lines = measured[caption["text"]].lines
+        for _, _, parts in caption["spoken"]:
+            for number, begin, end in parts:
+                texts += [lines[number][:end], lines[number][begin:end]]
+    if not texts:
+        return []
+    inks = pen.measure(texts, first["size"])
+
+    entries = []
+    count = 1
+    for caption in captions:
+        block = measured[caption["text"]]
+        x, y = _caption_x(caption), _caption_y(caption)
+        alpha = _alpha_expression(caption)
+        for start, end, parts in caption["spoken"]:
+            shown = {}
+            for index, (number, begin, stop) in enumerate(parts):
+                word = block.lines[number][begin:stop]
+                until, ink = inks[block.lines[number][:stop]], inks[word]
+                offset = until.x + until.width - ink.x - ink.width
+                shown[f"drawtext@subtitles_word{index}"] = {
+                    "text": word, "y": block.y(y, number),
+                    "x": f"{block.line_x(x, _halign_share(caption), number)}+{offset}",
+                    **({"alpha": alpha} if alpha else {}),
+                }
+            count = max(count, len(parts))
+            entries.append((start, end, shown))
+    path = pen.tmp_dir / "words.cmd"
+    path.write_bytes(subtitles.commands(entries).encode("utf-8"))
+    look = {
+        **first, "color": first["highlight_color"], "box_color": None,
+        "shadow": False, "text_path": path,
+    }
+    parts = [p for p in _drawtext_parts(look) if not p.startswith("textfile=")]
+    options = ":".join(_with(parts, text="x", enable="0", y_align="font"))
+    return [
+        f"sendcmd=f={_quote(path.as_posix())}",
+        *(f"drawtext@subtitles_word{index}={options}" for index in range(count)),
+    ]
 
 
 def register(server: MCPServer) -> None:
@@ -1193,7 +1278,10 @@ def register(server: MCPServer) -> None:
             "with, 'captions' (at least one is required). Its times and texts "
             "come from the file; 'subtitle_style' is an optional object with "
             "any of the caption fields above except text/start/end/duration, "
-            "applied to every subtitle. Without a 'size' the text is sized to "
+            "applied to every subtitle. Its extra field 'highlight_color' "
+            "shows each word in that color while it is said (karaoke or "
+            "social media style); it needs a file made by create_subtitles "
+            "with word_times=true. Without a 'size' the text is sized to "
             "the picture and long lines are wrapped to fit. Subtitles after "
             "the end of the video are skipped. The video is re-encoded "
             "(libx264 CRF 18 + AAC 192k) and any audio stream is preserved. "

@@ -827,7 +827,7 @@ Burn captions/subtitles into an input video with FFmpeg `drawtext`.
 | `captions` | object[] | Required unless `subtitle_file` is given. List of caption objects: required `text` (non-empty string) and `start` plus either `end` or `duration` (seconds; `end` is clamped to the input's duration, `start` must be before it). Optional per caption: `preset` (`subtitle`/`lower_third`/`karaoke`/`news`/`minimal`; base styling that explicit fields override), `font` (installed font name like `arial`, `georgia bold`, `impact`, or a font file path; on Linux names are looked up with fontconfig, and the common Windows names fall back to the closest installed font), `size` (font height in px, 1–1000, default `64`), `color` (`#RRGGBB(AA)`, `0xRRGGBB(AA)`, or a named color; default white), `opacity` (text opacity 0–1, default `1`; needs a hex/`0x` `color`), `text_transform` (`none`/`upper`/`lower`/`title`, default `none`), `max_chars_per_line` (word-wrap at this width, 4–500), `outline_width` (0–20, default `3`), `outline_color` (default black), `box_color` (optional background box behind the text), `box_padding` (box padding in px, 0–100, default `12`; only with a box), `box_opacity` (0–1; makes the box semi-transparent, or adds a black scrim when `box_color` is absent; needs a hex/`0x` `box_color` to set alpha), `align` (`top`/`center`/`bottom`, default `bottom`), `halign` (`left`/`center`/`right`, default `center`), `offset_x`/`offset_y` (signed px shift, −1000–1000, default `0`), `margin_x`/`margin_y` (extra safe-margin px, 0–1000, default `0`), `bold`/`italic` (booleans, default `false`; fall back to the base font when it has no such variant), `shadow` (boolean, default `false`) with `shadow_color` (default black), `shadow_x`/`shadow_y` (−50–50, default `2`), `shadow_blur` (0–20, default `0`; approximated — FFmpeg `drawtext` shadows are hard-edged), `fade_in`/`fade_out` (seconds, 0 to the caption duration, default `0`), `slide_in`/`slide_out` (seconds, default `0`; horizontal, from the left in and to the right out) with `slide_distance` (px, 1–500, default `60`), and `rotation` (degrees, −180–180, default `0`; must be `0` — this FFmpeg build's drawtext has no rotation option). The `effects` key is reserved for a future release and is rejected today. |
 | `output_name` | string | Optional; bare filename in `output/`, default `<input stem>_captions.mp4` (D-015). |
 | `subtitle_file` | string | Optional; an `.srt` file under `input/footage/`, `input/resources/<category>/` (such as `other`), or `output/`. Can be combined with `captions`. |
-| `subtitle_style` | object | Optional, with `subtitle_file`; any of the caption fields above except `text`, `start`, `end`, and `duration`, applied to every subtitle. |
+| `subtitle_style` | object | Optional, with `subtitle_file`; any of the caption fields above except `text`, `start`, `end`, and `duration`, applied to every subtitle. Also `highlight_color`: the color of the word being said (see below). |
 
 Behavior: captions are burned in as `drawtext` overlays; re-encoded (libx264
 CRF 18 + AAC 192k); audio preserved; refuses to overwrite.
@@ -849,6 +849,9 @@ CRF 18 + AAC 192k); audio preserved; refuses to overwrite.
   `{\an8}` is removed.
 - Subtitles without text, or after the end of the video, are skipped and counted
   in `subtitles_skipped`. Fades and slides are shortened for short subtitles.
+- `highlight_color` shows each word in that color while it is said, as is usual
+  in short vertical videos. It needs the time of each word: make the file with
+  `create_subtitles` and `word_times: true`. A word stays lit until the next one.
 - Files can be UTF-8, UTF-16, or the older Western Windows encoding. Letters the
   font does not have appear as empty boxes; choose a `font` that has them.
 
@@ -859,7 +862,8 @@ to the input's duration. With a subtitle file, `subtitle_file` and
 
 **Errors:** duration could not be probed; neither `captions` nor
 `subtitle_file`; not an `.srt` file, or one with an unreadable time range (the
-message names the line); no subtitle inside the video; invalid caption shapes or timing (see
+message names the line); no subtitle inside the video;
+`highlight_color` with a file that has no word times; invalid caption shapes or timing (see
 above); output name invalid or already exists; FFmpeg failure.
 
 ---
@@ -1217,12 +1221,16 @@ model downloads it.
 | `model` | string | `small` | `tiny` (75 MB), `base` (145 MB), `small` (480 MB), `medium` (1.5 GB), `turbo` (1.6 GB) or `large-v3` (3 GB). Larger ones make fewer mistakes, but are slower. |
 | `line_length` | integer | what fits the picture, at most `42` | Letters per line (10–80). Vertical videos get shorter lines. |
 | `lines` | integer | `2` | Lines per subtitle (1 or 2). |
+| `word_times` | boolean | `false` | Also write the time of each word, for `highlight_color` in `add_captions`. |
 | `output_name` | string | `<input stem>.srt` | Bare filename in `output/`. Never overwritten. |
 
 - Names, rare words and unclear speech are often wrong. Read the text, and
   correct the file before burning it in.
 - Subtitles end at pauses, sentences and clauses where possible, and stay on
   screen for at most about six seconds.
+- With `word_times` every word has its time in front of it, such as
+  `<00:00:01,500>Hello`. You can still correct the words. `add_captions` never
+  shows these times, but other players may.
 - Do this after cutting and reframing: the times and the line length depend on
   them.
 - Recognition counts towards `VIDEO_EDITOR_EDIT_TIMEOUT` (600 seconds). Long
@@ -1230,7 +1238,7 @@ model downloads it.
 - It uses the processor, not the graphics card.
 
 **Returns:** `input`, `output`, `language`, `language_confidence` (0–1), `model`,
-`subtitle_count`, and `subtitles`: `{start, end, text}`, at most 300.
+`word_times`, `subtitle_count`, and `subtitles`: `{start, end, text}`, at most 300.
 
 **Errors:** the package is not installed; the model cannot be downloaded; no
 sound, or no speech found; values out of range; output name invalid or already
