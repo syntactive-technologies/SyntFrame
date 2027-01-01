@@ -20,9 +20,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from video_editor import project
 from video_editor.media import probe as probe_mod
+from video_editor.tools.captions import _check_color
 
 FIXTURE_A = "___cap_a.mp4"  # 2 s, 320x240@25, 440 Hz sine (audio+video)
 FIXTURE_C = "___cap_c.mp4"  # 2 s, 320x240@25, video only (no audio)
@@ -367,6 +369,39 @@ def test_captions_bad_color(call_error, clips) -> None:
         },
     )
     assert "must be a color" in text, _first(text)
+
+
+def test_short_color_codes_render(call, clips) -> None:
+    """FFmpeg itself does not know the short form."""
+    call(
+        "add_captions",
+        {
+            "input": FIXTURE_A_POSIX,
+            "captions": [
+                {
+                    "text": "hi", "start": 0.0, "end": 1.0, "color": "#FA0",
+                    "outline_color": "#123", "box_color": "#0008",
+                    "shadow": True, "shadow_color": "#abc",
+                }
+            ],
+            "output_name": "___cap_short_colors.mp4",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("given", "used"),
+    [("#FA0", "#FFAA00"), ("#FA08", "#FFAA0088"), ("#FFAA00", "#FFAA00"),
+     ("0xFFAA0080", "0xFFAA0080"), (" white ", "white")],
+)
+def test_color_forms(given, used) -> None:
+    assert _check_color(given, "color") == used
+
+
+@pytest.mark.parametrize("color", ["#12", "#12345", "#1234567", "0xFFF", "0x1234567"])
+def test_color_with_wrong_length(color) -> None:
+    with pytest.raises(ToolError, match="must be a color"):
+        _check_color(color, "color")
 
 
 def test_captions_bad_size(call_error, clips) -> None:

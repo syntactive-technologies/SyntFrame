@@ -320,6 +320,9 @@ versioning follows semantic versioning once the first release is cut.
   `build_timeline` (trimmed clips), `wipe_video`, `overlay_video`,
   `compose_media`, `set_speed`, `reverse_video`, and `combine_effects`. New
   tests: `tests/test_late_sound.py`.
+- Short colour codes such as `#FA0` work in `add_captions`, where they made the
+  render fail, and in `annotate_video`, which refused them. Codes with a wrong
+  number of digits are reported clearly.
 - Files whose sound starts later than the picture: `analyze_audio`,
   `find_cut_points`, and `music.duck_db` were early by that delay.
 

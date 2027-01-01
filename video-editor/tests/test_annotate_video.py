@@ -135,7 +135,7 @@ def test_label_is_shown_after_drawing_and_stays_in_frame(call, clip, marker, x, 
 
 
 def test_audio_keeps_pace_with_the_picture(call, clip):
-    payload = call("annotate_video", _args())
+    payload = call("annotate_video", _args(color="#F00"))
     assert payload["output"] == "output/___annot_clip_annotated.mp4"
     summary = probe_mod.probe_media(project.PROJECT_ROOT / payload["output"])
     assert summary["audio"]
@@ -148,6 +148,7 @@ def test_audio_keeps_pace_with_the_picture(call, clip):
     ({"x": 2}, "x must be between 0 and 1"),
     ({"saturation": -1}, "saturation must be between 0 and 1"),
     ({"color": "#FF000080"}, "color must be opaque"),
+    ({"color": "#F008"}, "color must be opaque"),
     ({"color": "not a color"}, "color must be a color"),
     ({"text": "x" * 101}, "at most 100 characters"),
     ({"font": "fonts/missing.ttf"}, "font file not found"),
