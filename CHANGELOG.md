@@ -305,6 +305,9 @@ versioning follows semantic versioning once the first release is cut.
 - **Removing pauses:** `remove_pauses` cuts the pauses out of speech in one
   call, keeping picture and sound together. New tests:
   `tests/test_remove_pauses.py`. The tool count is now 65.
+- **Timeline titles:** `set_timeline_title` and `remove_timeline_title` put text
+  on top of a timeline: title cards, name labels and credits, wrapped to fit the
+  frame. New tests: `tests/test_timeline_titles.py`. The tool count is now 67.
 
 ### Fixed
 - Upright phone videos, which are stored sideways, keep their shape in

@@ -99,6 +99,8 @@ SERVER_INSTRUCTIONS = (
     "remove_timeline_clip to edit placements, set_timeline_clip_layout to put "
     "a clip or logo in part of the frame, set_timeline_transition to "
     "blend a clip into the next (rendered by render_composite), "
+    "set_timeline_title for title cards, name labels and credits (also "
+    "rendered by render_composite), "
     "add_timeline_track for more "
     "layers, build_timeline (validates the project, then joins clips in "
     "order with the same strategy as concatenate_videos), "

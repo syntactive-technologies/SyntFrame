@@ -16,6 +16,7 @@ A timeline project is a placement plan under ``projects/<name>.json``
   ``layout`` places it in part of the frame (:mod:`.layout`), and a still image
   has its length in ``duration_frames`` instead of a source trim. Each clip keeps a probe snapshot taken
   when it was added; builds re-probe the files to detect changes; and
+* **titles** — optional; text shown on top of all clips (:mod:`.titles`); and
 * **builds** — a history of renders produced from the project, each
   recording the clip ids used, the output path, and the join method.
 
@@ -43,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from . import layout as layouts
-from . import project, timing, transitions
+from . import project, timing, titles, transitions
 from .media import ffmpeg as runner
 from .media import probe as probe_mod
 
@@ -198,8 +199,9 @@ def _validate_document(data: Any, *, expected_name: str | None = None) -> None:
         raise TimelineError(
             f"project document name {name!r} does not match the file {expected_name!r}"
         )
-    for key in ("tracks", "clips", "builds"):
-        if not isinstance(data.get(key), list):
+    for key in ("tracks", "clips", "builds", "titles"):
+        # Projects made before titles existed do not have the field.
+        if not isinstance(data.get(key, [] if key == "titles" else None), list):
             raise TimelineError(f"project document field {key!r} must be a list")
 
 
@@ -583,6 +585,12 @@ def validate_document(
             )
         else:
             kind_by_track[track_id] = kind
+
+    for title in data.get("titles") or []:
+        problem = titles.check(title)
+        if problem:
+            title_id = title.get("id") if isinstance(title, dict) else None
+            errors.append(f"title {title_id!r}: {problem}")
 
     clips = data.get("clips")
     if not isinstance(clips, list):
@@ -1167,6 +1175,59 @@ def set_layout(
                 raise TimelineError(str(exc)) from exc
         save_project(data)
     return clip
+
+
+def set_title(
+    name: str, title_id: str | None, changes: dict[str, Any]
+) -> dict[str, Any]:
+    """Add a title, or change title *title_id*, and return it.
+
+    *changes* holds the fields of :mod:`.titles`; None leaves one unchanged.
+    """
+    name = validate_project_name(name)
+    with _lock:
+        data = load_project(name)
+        stored = data.setdefault("titles", [])
+        if title_id is None:
+            seconds = timing.positive_fraction(data.get("fps"), "project fps")
+            current = {
+                "id": _allocate_id(data, "title", "titles"),
+                "start_frame": 0,
+                "duration_frames": max(round(titles.SECONDS * seconds), 1),
+                "style": "title",
+            }
+        else:
+            current = _find_title(data, title_id)
+        try:
+            title = titles.merge(current, changes)
+        except ValueError as exc:
+            raise TimelineError(str(exc)) from exc
+        if title_id is None:
+            stored.append(title)
+        else:
+            stored[stored.index(current)] = title
+        save_project(data)
+    return title
+
+
+def remove_title(name: str, title_id: str) -> dict[str, Any]:
+    """Remove title *title_id* and return it. Its id is never reused."""
+    name = validate_project_name(name)
+    with _lock:
+        data = load_project(name)
+        title = _find_title(data, title_id)
+        data["titles"].remove(title)
+        save_project(data)
+    return title
+
+
+def _find_title(data: dict[str, Any], title_id: str) -> dict[str, Any]:
+    for title in data.get("titles") or []:
+        if isinstance(title, dict) and title.get("id") == title_id:
+            return title
+    raise TimelineError(
+        f"title {title_id!r} is not in timeline project {data['name']!r}"
+    )
 
 
 def set_transition(
