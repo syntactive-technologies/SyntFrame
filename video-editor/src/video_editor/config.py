@@ -1,7 +1,7 @@
 """FFmpeg/ffprobe executable discovery (DECISIONS.md D-008).
 
 Order: environment override (``VIDEO_EDITOR_FFMPEG`` / ``VIDEO_EDITOR_FFPROBE``),
-then PATH. Resolution is lazy so the server can start and report a degraded
+then PATH, then the build from ``--install-ffmpeg`` (D-030). Resolution is lazy so the server can start and report a degraded
 toolchain instead of crashing when FFmpeg is missing.
 """
 
@@ -32,13 +32,37 @@ class Toolchain:
     ffprobe: str
 
 
-def _install_hint() -> str:
+def installed_dir() -> Path:
+    """Where ``--install-ffmpeg`` puts FFmpeg: per user, outside any project."""
+    if sys.platform == "win32":
+        base, default = os.environ.get("LOCALAPPDATA"), Path("AppData", "Local")
+    else:
+        base, default = os.environ.get("XDG_DATA_HOME"), Path(".local", "share")
+    return (Path(base) if base else Path.home() / default) / "SyntFrame" / "ffmpeg"
+
+
+def exe_name(name: str) -> str:
+    return f"{name}.exe" if sys.platform == "win32" else name
+
+
+def system_install_command() -> str:
     """How to get FFmpeg on this system; the README has the same commands."""
     if sys.platform == "win32":
         return "winget install Gyan.FFmpeg"
     if sys.platform == "darwin":
         return "brew install ffmpeg-full && brew link --force ffmpeg-full"
     return "sudo apt install ffmpeg fontconfig (on Debian or Ubuntu)"
+
+
+def _install_hint() -> str:
+    own = f"run: {system_install_command()}. Then restart the MCP host"
+    if sys.platform not in ("win32", "linux"):
+        return f"To install FFmpeg, {own}"
+    return (
+        "SyntFrame can download FFmpeg: with the user's permission, run the "
+        "command that starts SyntFrame with --install-ffmpeg added at the end. "
+        f"Or {own}"
+    )
 
 
 def _resolve_one(name: str, env_var: str) -> str:
@@ -53,15 +77,17 @@ def _resolve_one(name: str, env_var: str) -> str:
     found = shutil.which(name)
     if found:
         return found
+    installed = installed_dir() / exe_name(name)
+    if installed.is_file():
+        return str(installed)
     raise ToolchainError(
-        f"{name} was not found on PATH. To install FFmpeg, run: "
-        f"{_install_hint()}. Then restart the MCP host. If it is already "
+        f"{name} was not found on PATH. {_install_hint()}. If it is already "
         f"installed, set {env_var} to the full path of {name}"
     )
 
 
 def get_toolchain() -> Toolchain:
-    """Locate ffmpeg and ffprobe (env overrides first, then PATH)."""
+    """Locate ffmpeg and ffprobe (env overrides, PATH, then our own install)."""
     return Toolchain(
         ffmpeg=_resolve_one("ffmpeg", ENV_FFMPEG),
         ffprobe=_resolve_one("ffprobe", ENV_FFPROBE),

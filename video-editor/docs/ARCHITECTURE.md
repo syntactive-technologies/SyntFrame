@@ -54,7 +54,8 @@ src/video_editor/
 ├── layout.py          # where a timeline clip goes in the frame
 ├── titles.py          # settings and styles of timeline titles
 ├── transitions.py     # transition names shared by wipe_video and timelines
-├── config.py          # ffmpeg/ffprobe executable discovery (env → PATH)
+├── config.py          # ffmpeg/ffprobe discovery (env → PATH → own install)
+├── ffmpeg_install.py  # --install-ffmpeg: download a fixed build (D-030)
 ├── media/
 │   ├── __init__.py
 │   ├── ffmpeg.py      # argv wrapper: run_ffmpeg / run_ffprobe, timeout,

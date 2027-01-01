@@ -90,7 +90,14 @@ FFmpeg. SyntFrame does not include FFmpeg; install it with:
 | macOS (not tested) | `brew install ffmpeg-full && brew link --force ffmpeg-full` |
 
 In a new terminal, `ffmpeg -version` and `ffprobe -version` should now both
-work. This command downloads SyntFrame and shows its version:
+work. On Windows and Linux, SyntFrame can also download FFmpeg itself (206 MB on
+Windows, 65 MB on Linux), for its own use only:
+
+```
+uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --install-ffmpeg
+```
+
+This command downloads SyntFrame and shows its version:
 
 ```
 uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version
@@ -151,7 +158,7 @@ For development, or to keep everything in one folder:
 
 ```
 .
-├── run_server.py               # entrypoint: stdio (default), --http, --stop
+├── run_server.py               # entrypoint: stdio (default), --http, --stop, --install-ffmpeg
 ├── pyproject.toml              # the installable package, command `syntframe`
 ├── requirements.txt            # pip dependencies (direct: mcp)
 ├── requirements-speech.txt     # optional: speech recognition

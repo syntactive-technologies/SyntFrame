@@ -15,6 +15,9 @@ versioning follows semantic versioning once the first release is cut.
   tests: `tests/test_project_folder.py`.
 - When FFmpeg is missing, the error says how to install it on the user's system.
   The README has the same commands.
+- **`syntframe --install-ffmpeg`:** downloads a fixed FFmpeg build for Windows or
+  Linux, checks it, and keeps it for SyntFrame only. Nothing is downloaded
+  unless someone runs it. New tests: `tests/test_ffmpeg_install.py`.
 - Project scaffolding under `video-editor/`: input/output trees, `src/`,
   `tests/`, `docs/`, progress-tracking files, `requirements.txt`.
 - Documentation: `README.md`, `docs/ARCHITECTURE.md`, `docs/MCP_TOOLS.md`,

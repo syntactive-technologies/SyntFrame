@@ -12,7 +12,14 @@ FFmpeg. SyntFrame does not include FFmpeg; install it with:
 | macOS (not tested) | `brew install ffmpeg-full && brew link --force ffmpeg-full` |
 
 In a new terminal, `ffmpeg -version` and `ffprobe -version` should now both
-work. This command downloads SyntFrame and shows its version:
+work. On Windows and Linux, SyntFrame can also download FFmpeg itself (206 MB on
+Windows, 65 MB on Linux), for its own use only:
+
+```
+uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --install-ffmpeg
+```
+
+This command downloads SyntFrame and shows its version:
 
 ```
 uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version
@@ -48,6 +55,10 @@ to the end of `args`, or set `VIDEO_EDITOR_PROJECT`.
   if uv picks that, add `"--python", "3.14"` before `"--from"`.
 - **Update:** run `uvx --refresh --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version`, then restart
   the host.
+- **FFmpeg from `--install-ffmpeg`:** a fixed [BtbN](https://github.com/BtbN/FFmpeg-Builds)
+  build (GPL), checked against its checksum. It is kept in
+  `%LOCALAPPDATA%\SyntFrame\ffmpeg` or `~/.local/share/SyntFrame/ffmpeg`, and
+  used only when there is no FFmpeg on PATH. Delete that folder to remove it.
 - **Testing over HTTP:** add `--http 8765` and stop it with `Ctrl+C`.
 - **`uvx` or FFmpeg not found:** desktop apps do not always see the same PATH
   as a terminal. Give the full path of `uvx` as `command`, and set
@@ -120,6 +131,9 @@ sudo apt install ffmpeg fontconfig
 
 On Windows, run `winget install Gyan.FFmpeg`, or install another FFmpeg build
 and add its `bin` directory to `PATH`.
+
+On both, `python run_server.py --install-ffmpeg` downloads a build for SyntFrame
+only, without changing `PATH`.
 
 Alternatively, set the executable paths explicitly.
 
