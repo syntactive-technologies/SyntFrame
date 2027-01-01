@@ -35,6 +35,7 @@ from .tools import (
     pauses,
     reframe,
     registry,
+    speech,
     spotlight_video,
     stabilize,
     timeline,
@@ -85,6 +86,7 @@ SERVER_INSTRUCTIONS = (
     "Clean up hiss and hum with reduce_noise, and shaky footage with "
     "stabilize_video. "
     "Make a vertical or square version with reframe_video. "
+    "Turn speech into an .srt subtitle file with create_subtitles. "
     "Cut out the pauses in speech in one call with remove_pauses. "
     "Find where to cut with find_cut_points (shot changes and pauses in the "
     "sound). "
@@ -144,6 +146,7 @@ def create_server() -> MCPServer:
     noise.register(server)
     pauses.register(server)
     reframe.register(server)
+    speech.register(server)
     stabilize.register(server)
     registry.register(server)
     timeline.register(server)

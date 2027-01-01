@@ -311,6 +311,10 @@ versioning follows semantic versioning once the first release is cut.
 - **Vertical versions:** `reframe_video` turns a video into another shape, such
   as 9:16 for phones, with a crop that can follow the subject or on a blurred
   background. New tests: `tests/test_reframe_video.py`. The tool count is now 68.
+- **Automatic captions:** `create_subtitles` recognises speech and writes an
+  `.srt` file for `add_captions`. It needs the optional
+  `requirements-speech.txt`. New tests: `tests/test_create_subtitles.py`. The
+  tool count is now 69.
 
 ### Fixed
 - Upright phone videos, which are stored sideways, keep their shape in

@@ -1,0 +1,5 @@
+# Optional: speech recognition for the create_subtitles tool (about 370 MB).
+# Install it next to requirements.txt, in the same environment.
+#
+# Python 3.15: onnxruntime, which faster-whisper needs, has no build for it yet.
+faster-whisper>=1.2,<2
