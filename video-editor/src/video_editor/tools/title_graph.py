@@ -239,13 +239,12 @@ def draw(
     fainter = f"lutyuv=y=val*{int(alpha[1], 16) / 255:.4f}," if alpha else ""
     graph = [
         f"color=black:{canvas},format=gbrp,{','.join(filters)},"
-        f"extractplanes=g,{fainter}split[mask][under]",
+        f"extractplanes=g,{fainter}{'null[mask]' if box else 'split[mask][under]'}",
         f"color={color}:{canvas},format=gbrp[ink]",
         "[ink][mask]alphamerge[text]",
     ]
     if box:
         graph += [
-            "[under]nullsink",
             f"color=black@0:{canvas},format=gbrap,drawbox=x={bleed}:y={bleed}"
             f":w={box_width}:h={box_height}:color={box}:t=fill:replace=1[base]",
         ]
@@ -257,11 +256,13 @@ def draw(
             f"color=black:{canvas},format=gbrp[dark]",
             "[dark][shade]alphamerge[base]",
         ]
-    graph.append("[base][text]overlay=format=gbrp,format=rgba[out]")
+    graph.append("[base][text]overlay=format=gbrp,format=rgba[out0]")
     path = tmp_dir / "title.png"
     _run_ffmpeg_or_raise([
         "-hide_banner", "-loglevel", "error", "-y",
-        "-filter_complex", ";".join(graph), "-map", "[out]",
+        # As an input: FFmpeg 9.1 on Windows can crash on a -filter_complex
+        # without input files.
+        "-f", "lavfi", "-i", ";".join(graph),
         "-frames:v", "1", "-update", "1", "-f", "image2", str(path),
     ])
     left = _MARGIN * width + across * (room - box_width)
