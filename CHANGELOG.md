@@ -308,6 +308,9 @@ versioning follows semantic versioning once the first release is cut.
 - **Timeline titles:** `set_timeline_title` and `remove_timeline_title` put text
   on top of a timeline: title cards, name labels and credits, wrapped to fit the
   frame. New tests: `tests/test_timeline_titles.py`. The tool count is now 67.
+- **Vertical versions:** `reframe_video` turns a video into another shape, such
+  as 9:16 for phones, with a crop that can follow the subject or on a blurred
+  background. New tests: `tests/test_reframe_video.py`. The tool count is now 68.
 
 ### Fixed
 - Upright phone videos, which are stored sideways, keep their shape in

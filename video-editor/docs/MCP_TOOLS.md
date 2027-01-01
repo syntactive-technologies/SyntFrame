@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 67 tools are **implemented** and registered by `create_server()`
+All 68 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 67 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video`, `replace_background` (composition), `analyze_audio`, `find_cut_points`, `remove_pauses`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
+`annotate_video`, `replace_background`, `reframe_video` (composition), `analyze_audio`, `find_cut_points`, `remove_pauses`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1256,6 +1256,50 @@ audio file. The noise is learned from a pause in the recording.
 **Errors:** no sound; no pause to learn from (pass `noise_start` and
 `noise_end`); no noticeable noise; values out of range; unsupported audio
 extension; output name invalid or already exists; FFmpeg failure.
+
+### `reframe_video`
+
+Turn a video into another shape, for example a wide video into a vertical one
+for phones.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `aspect` | string | `9:16` | `width:height`, such as `4:5`, `1:1` or `16:9`; from `1:4` to `4:1`. |
+| `mode` | string | `crop` | `crop` fills the frame with a part of the picture. `blur` shows the whole picture on a blurred, darker copy of itself. |
+| `focus_x`, `focus_y` | number | `0.5` | The point of the source to keep in the middle of a crop (0–1). |
+| `focus_points` | object[] | none | Where to look from a moment on: `{time, x, y, move}`. |
+| `resolution` | integer | `1080` | The shorter side of the result (240–2160), so 9:16 gives 1080x1920. |
+| `output_name` | string | `<input stem>_reframed.mp4` | Bare filename in `output/`. Never overwritten. |
+
+```json
+{
+  "input": "input/footage/interview.mp4",
+  "focus_x": 0.3,
+  "focus_points": [
+    {"time": 4.2, "x": 0.7},
+    {"time": 9, "x": 0.5, "move": 1.5}
+  ]
+}
+```
+
+- Here the view starts at 0.3, jumps to 0.7 at 4.2 seconds, and pans to the
+  centre from 9 to 10.5 seconds. Jumps suit shot changes, which
+  `find_cut_points` finds. An omitted `x` or `y` stays as it was.
+- The subject is not found automatically. Look at the video with
+  `preview_frames` to choose the points.
+- The view stays inside the picture, so close to an edge the point is not in
+  the middle.
+- A 9:16 crop of a 16:9 video keeps about a third of its width. It is enlarged
+  to the chosen `resolution`, which cannot add detail.
+- Add titles and captions afterwards, so that they fit the new shape.
+
+**Returns:** the shared render result (see Conventions) plus `mode`, `width`,
+and `height`.
+
+**Errors:** no picture; values out of range; points out of order or after the
+end; a focus with mode `blur`; output name invalid or already exists; FFmpeg
+failure.
 
 ### `stabilize_video`
 
