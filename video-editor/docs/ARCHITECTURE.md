@@ -92,6 +92,7 @@ src/video_editor/
     ├── cut_points.py  # find_cut_points (shot changes and pauses)
     ├── pauses.py      # remove_pauses (cuts pauses out of speech)
     ├── noise.py       # reduce_noise (hiss, hum)
+    ├── reframe.py     # reframe_video (vertical and other shapes)
     ├── stabilize.py   # stabilize_video (camera shake)
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)

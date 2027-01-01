@@ -9,7 +9,7 @@ shell commands.
 
 ## Feature highlights
 
-- **67 tools across 9 groups**: inspection, editing, effects, outputs,
+- **68 tools across 9 groups**: inspection, editing, effects, outputs,
   captions, composition, audio analysis, asset provenance, and timeline
   projects.
 - **Non-destructive by design**: input files are never modified or moved,
@@ -164,7 +164,7 @@ the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**67 tools** are implemented. Full specifications (parameters, returns,
+**68 tools** are implemented. Full specifications (parameters, returns,
   errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
 Groups, in registration order:
 
@@ -200,6 +200,7 @@ Groups, in registration order:
 | `set_speed` | Change playback speed (0.1x to 10x), audio retimed |
 | `rotate_video` | Rotate by 90, 180, or 270 degrees |
 | `flip_video` | Mirror horizontally and/or vertically |
+| `reframe_video` | Make a vertical, square or other version: follow the subject with a crop, or use a blurred background |
 | `letterbox_video` | Add black bars around the frame |
 | `apply_vignette` | Darken the frame corners |
 | `apply_color_temperature` | Shift color temperature in kelvin |
@@ -310,7 +311,7 @@ Groups, in registration order:
 
 ## Status
 
-- **67 tools** registered across 9 groups.
+- **68 tools** registered across 9 groups.
 - GitHub Actions runs the test suite on Windows and Linux with Python 3.13,
   3.14, and 3.15.
 
