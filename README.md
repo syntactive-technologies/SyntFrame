@@ -78,6 +78,45 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 
 ## Setup
 
+### With one command
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and
+FFmpeg (`ffmpeg` and `ffprobe` on PATH). This command downloads SyntFrame and
+shows its version:
+
+```
+uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version
+```
+
+Then tell your MCP host to start it, for example in the common `mcpServers`
+format:
+
+```json
+{
+  "mcpServers": {
+    "syntframe": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/syntactive-technologies/SyntFrame", "syntframe"]
+    }
+  }
+}
+```
+
+Or in Claude Code:
+
+```
+claude mcp add syntframe -- uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe
+```
+
+The first start makes the folder `SyntFrame` in your home folder. Put your
+videos in `SyntFrame/input/footage/`; finished videos appear in
+`SyntFrame/output/`. For another folder, add `"--project", "/path/to/folder"`
+to the end of `args`, or set `VIDEO_EDITOR_PROJECT`.
+
+### From a checkout
+
+For development, or to keep everything in one folder:
+
 1. Python 3.13 or newer (CI tests 3.13, 3.14, and 3.15).
 2. Create a virtual environment and install dependencies:
 
@@ -105,6 +144,7 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 ```
 .
 ├── run_server.py               # entrypoint: stdio (default), --http, --stop
+├── pyproject.toml              # the installable package, command `syntframe`
 ├── requirements.txt            # pip dependencies (direct: mcp)
 ├── requirements-speech.txt     # optional: speech recognition
 ├── ffmpeg.pin                  # pinned FFmpeg build (URL + SHA256)
@@ -134,6 +174,9 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 ```
 
 ## Running
+
+These are the ways to run a checkout; see [Setup](#setup) for the installed
+command.
 
 **Production (stdio).** The MCP host spawns the server; stdout carries
 JSON-RPC only. Configure your host to launch the venv Python with the

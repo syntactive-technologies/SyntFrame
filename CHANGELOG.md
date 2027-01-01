@@ -8,6 +8,11 @@ versioning follows semantic versioning once the first release is cut.
 
 ### Added
 
+- **Install with one command:** SyntFrame is now a package with the command
+  `syntframe`, which `uvx` can run straight from GitHub. It keeps its files in
+  `~/SyntFrame`, or in the folder given with `--project` or
+  `VIDEO_EDITOR_PROJECT`. A checkout with `run_server.py` works as before. New
+  tests: `tests/test_project_folder.py`.
 - Project scaffolding under `video-editor/`: input/output trees, `src/`,
   `tests/`, `docs/`, progress-tracking files, `requirements.txt`.
 - Documentation: `README.md`, `docs/ARCHITECTURE.md`, `docs/MCP_TOOLS.md`,

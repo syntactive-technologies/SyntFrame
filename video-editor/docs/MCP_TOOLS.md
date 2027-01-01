@@ -1210,7 +1210,8 @@ with a known duration; values out of range; FFmpeg failure.
 Recognise the speech in a video or audio file and write it as an `.srt` file,
 which `add_captions` can burn in (`subtitle_file`).
 
-It needs an optional package: `python -m pip install -r requirements-speech.txt`.
+It needs an optional package: install `syntframe[speech]`, or in a checkout run
+`python -m pip install -r requirements-speech.txt`.
 Recognition runs on this computer, and nothing is uploaded. The first use of a
 model downloads it.
 

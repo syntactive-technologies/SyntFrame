@@ -615,3 +615,17 @@ Numbered sequentially; superseded decisions are marked, never deleted.
   (the pinned full build qualifies). There is no general keyframe or
   animation framework, and the tool is not available inside
   `combine_effects` or timeline projects.
+
+## D-029 — An installable package, with its files in a folder of the user
+
+- **Context:** D-009 needs a checkout and an environment made by hand. An
+  installed package sits in a folder that updates replace, so footage and
+  renders cannot live next to the code.
+- **Decision:** `pyproject.toml` at the repo root builds the package
+  `syntframe` from `video-editor/src`, with the command `syntframe`. The
+  project root is `VIDEO_EDITOR_PROJECT` (or `--project`) when set,
+  `video-editor/` in a checkout, and `~/SyntFrame` otherwise. A checkout is
+  recognised by its `run_server.py`.
+- **Consequences:** existing setups keep their folder. The import name stays
+  `video_editor`. Path containment (D-005) is unchanged and applies to the
+  chosen folder. FFmpeg still has to be installed separately.

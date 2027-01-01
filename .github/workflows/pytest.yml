@@ -64,3 +64,40 @@ jobs:
         shell: pwsh
         working-directory: video-editor
         run: python -m pytest -v --timeout=60 --timeout-method=thread
+
+  package:
+    name: package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-26.04]
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Build and install the package
+        run: |
+          python -m pip install build
+          python -m build --outdir "$RUNNER_TEMP/dist"
+          python -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP"/env/*/python -m pip install "$RUNNER_TEMP"/dist/*.whl
+
+      # Outside the checkout, and without input, so that the server stops.
+      - name: Start the installed command
+        working-directory: ${{ runner.temp }}
+        run: |
+          env/*/syntframe --version
+          env/*/syntframe --project films < /dev/null
+          test -d films/input/footage
+          test -d films/output
