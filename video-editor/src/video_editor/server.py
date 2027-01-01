@@ -15,7 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import config, project
+from . import __version__, config, project
 from .media import ffmpeg as ffmpeg_runner
 from .tools import (
     analysis,
@@ -49,7 +49,7 @@ _STARTED_MONOTONIC = time.monotonic()
 _selfcheck_report: dict | None = None
 
 SERVER_NAME = "video-editor"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = __version__
 SERVER_DESCRIPTION = (
     "Inspect, trim, concatenate, apply effects, add captions, and compose "
     "music, sound effects, and image overlays onto video over MCP using "
@@ -190,6 +190,7 @@ def startup_selfcheck() -> dict:
         "ffprobe": "unavailable",
     }
     project.ensure_project_dirs()
+    log.info("project folder: %s", project.PROJECT_ROOT)
     try:
         toolchain = config.get_toolchain()
         report["ffmpeg"] = ffmpeg_runner.tool_version(toolchain.ffmpeg)

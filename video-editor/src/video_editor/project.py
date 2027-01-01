@@ -16,8 +16,26 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-# video-editor/ = two levels up from this file (src/video_editor/project.py).
-PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
+ENV_PROJECT = "VIDEO_EDITOR_PROJECT"
+
+
+def _find_root(module: Path) -> Path:
+    """The project folder, for this module at *module* (D-029).
+
+    The environment variable comes first. Next, a checkout of the repository
+    uses its own ``video-editor/``. An installed package has no folder of its
+    own that outlives an update, so it uses ``SyntFrame`` in the home folder.
+    """
+    chosen = os.environ.get(ENV_PROJECT, "").strip()
+    if chosen:
+        return Path(chosen).expanduser().resolve()
+    source = module.resolve().parents  # <repo>/video-editor/src/video_editor/
+    if len(source) > 3 and (source[3] / "run_server.py").is_file():
+        return source[2]
+    return (Path.home() / "SyntFrame").resolve()
+
+
+PROJECT_ROOT: Path = _find_root(Path(__file__))
 
 INPUT_DIR: Path = PROJECT_ROOT / "input"
 FOOTAGE_DIR: Path = INPUT_DIR / "footage"

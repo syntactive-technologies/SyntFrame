@@ -1,6 +1,61 @@
 # Usage
 
-## Install
+## Install with one command
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and
+FFmpeg. SyntFrame does not include FFmpeg; install it with:
+
+| System | Command |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| Debian, Ubuntu | `sudo apt install ffmpeg fontconfig` |
+| macOS (not tested) | `brew install ffmpeg-full && brew link --force ffmpeg-full` |
+
+In a new terminal, `ffmpeg -version` and `ffprobe -version` should now both
+work. This command downloads SyntFrame and shows its version:
+
+```
+uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version
+```
+
+Then tell your MCP host to start it, for example in the common `mcpServers`
+format:
+
+```json
+{
+  "mcpServers": {
+    "syntframe": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/syntactive-technologies/SyntFrame", "syntframe"]
+    }
+  }
+}
+```
+
+Or in Claude Code:
+
+```
+claude mcp add syntframe -- uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe
+```
+
+The first start makes the folder `SyntFrame` in your home folder. Put your
+videos in `SyntFrame/input/footage/`; finished videos appear in
+`SyntFrame/output/`. For another folder, add `"--project", "/path/to/folder"`
+to the end of `args`, or set `VIDEO_EDITOR_PROJECT`.
+
+- **Speech recognition** (`create_subtitles`): use
+  `syntframe[speech] @ git+https://github.com/syntactive-technologies/SyntFrame` after `--from`. Not yet possible on Python 3.15;
+  if uv picks that, add `"--python", "3.14"` before `"--from"`.
+- **Update:** run `uvx --refresh --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version`, then restart
+  the host.
+- **Testing over HTTP:** add `--http 8765` and stop it with `Ctrl+C`.
+- **`uvx` or FFmpeg not found:** desktop apps do not always see the same PATH
+  as a terminal. Give the full path of `uvx` as `command`, and set
+  `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` in the host's `env`.
+
+The next sections are for a checkout of the repository.
+
+## Install from a checkout
 
 ### 1. Create a virtual environment
 
@@ -60,10 +115,11 @@ ffprobe -version
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ffmpeg
+sudo apt install ffmpeg fontconfig
 ```
 
-On Windows, install an FFmpeg build and add its `bin` directory to `PATH`.
+On Windows, run `winget install Gyan.FFmpeg`, or install another FFmpeg build
+and add its `bin` directory to `PATH`.
 
 Alternatively, set the executable paths explicitly.
 
@@ -183,10 +239,10 @@ See `MCP_TOOLS.md` for the full tool reference.
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `ffmpeg not found` at startup | Add FFmpeg to `PATH` or set `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` in the server's environment. |
+| `ffmpeg was not found on PATH` | Install FFmpeg (see the top of this page) and restart the host. If it is installed, add it to `PATH` or set `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` in the server's environment. |
 | `path escapes project root` | Use a path within the project root. For source media, use a relative path under `input/`. |
 | `output exists` | The server refuses to overwrite existing files (D-003). Choose a new `output_name` or remove the old output yourself. |
 | `font '...' not found` on Linux | Run `fc-list : family` for the installed names. Named fonts need the `fc-match` command (package `fontconfig`); a font file path always works. |
-| `create_subtitles needs the optional package faster-whisper` | Run `python -m pip install -r requirements-speech.txt` in the server's environment, then restart the server. |
+| `create_subtitles needs the optional package faster-whisper` | Install with `syntframe[speech]` (see the top of this page), or in a checkout run `python -m pip install -r requirements-speech.txt` in the server's environment, then restart the server. |
 | Truncation or missing audio in concatenation | Inspect the input streams with `get_media_info` and check the server logs. |
 | Server won't start under a host | Check the host logs, executable paths and environment. Run `python run_server.py` manually to inspect any startup traceback. |

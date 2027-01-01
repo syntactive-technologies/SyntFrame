@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +32,15 @@ class Toolchain:
     ffprobe: str
 
 
+def _install_hint() -> str:
+    """How to get FFmpeg on this system; the README has the same commands."""
+    if sys.platform == "win32":
+        return "winget install Gyan.FFmpeg"
+    if sys.platform == "darwin":
+        return "brew install ffmpeg-full && brew link --force ffmpeg-full"
+    return "sudo apt install ffmpeg fontconfig (on Debian or Ubuntu)"
+
+
 def _resolve_one(name: str, env_var: str) -> str:
     override = os.environ.get(env_var)
     if override:
@@ -44,7 +54,9 @@ def _resolve_one(name: str, env_var: str) -> str:
     if found:
         return found
     raise ToolchainError(
-        f"{name} was not found on PATH; set {env_var} to its full path"
+        f"{name} was not found on PATH. To install FFmpeg, run: "
+        f"{_install_hint()}. Then restart the MCP host. If it is already "
+        f"installed, set {env_var} to the full path of {name}"
     )
 
 

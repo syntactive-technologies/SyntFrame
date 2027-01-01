@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "syntframe"
+description = "An MCP server that lets AI agents edit video with FFmpeg"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Syntactive Technologies" }]
+requires-python = ">=3.13"
+# requirements.txt has the exact versions for development.
+dependencies = ["mcp>=2.3,<3"]
+keywords = ["mcp", "ffmpeg", "video-editing", "ai-agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Video :: Non-Linear Editor",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+# The same as requirements-speech.txt.
+speech = ["faster-whisper>=1.2,<2"]
+
+[project.scripts]
+syntframe = "video_editor.cli:main"
+
+[project.urls]
+Homepage = "https://syntactive.io/syntframe/"
+Source = "https://github.com/syntactive-technologies/SyntFrame"
+Changelog = "https://github.com/syntactive-technologies/SyntFrame/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "video-editor/src/video_editor/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["video-editor/src/video_editor"]
+
+# Named one by one, so that footage and notes in the folder never end up in it.
+[tool.hatch.build.targets.sdist]
+only-include = ["video-editor/src/video_editor", "CHANGELOG.md"]

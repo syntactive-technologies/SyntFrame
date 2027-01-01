@@ -269,7 +269,8 @@ def register(server: MCPServer) -> None:
         if importlib.util.find_spec("faster_whisper") is None:
             raise ToolError(
                 "create_subtitles needs the optional package faster-whisper. "
-                "Install it in the server's environment with: python -m pip "
+                "Install the server as syntframe[speech], or in a checkout of "
+                "the repository run, in the server's environment: python -m pip "
                 "install -r requirements-speech.txt"
             )
 

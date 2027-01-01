@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from video_editor import project
+from video_editor import __version__, project
 
 FIXTURE_NAME = "___test_fixture.mp4"
 FIXTURE_POSIX = f"input/footage/{FIXTURE_NAME}"
@@ -121,7 +121,7 @@ def test_project_status(call, clips) -> None:
     toolchain = payload["toolchain"]
     inputs = payload["inputs"]
     assert payload["server"]["name"] == "video-editor", payload["server"]
-    assert payload["server"]["version"] == "0.1.0", payload["server"]
+    assert payload["server"]["version"] == __version__, payload["server"]
     assert payload["project_root"] == str(project.PROJECT_ROOT), payload["project_root"]
     assert all(payload["directories"].values()), payload["directories"]
     assert toolchain["status"] == "ok", toolchain

@@ -43,6 +43,7 @@ land only in `output/` (timeline plans in `projects/`, registry state in
 src/video_editor/
 ├── __init__.py
 ├── server.py          # MCPServer app, tool registration, stdio entrypoint
+├── cli.py             # the `syntframe` command of the installed package
 ├── project.py         # project root, path resolution + containment rules
 ├── asset_registry.py  # persistent provenance registry (.registry/assets.json):
 │                      # atomic writes, lock, lineage, live status (D-018)
@@ -115,13 +116,15 @@ toolchain; the server never parses the markdown progress files.
 Entry point: `video-editor/run_server.py` at the project root inserts `src/`
 into `sys.path` and calls `video_editor.server.main()`. No packaging step is
 required (D-009); the MCP host config points `command` at the venv Python and
-`args` at `run_server.py`.
+`args` at `run_server.py`. The installed package has the command `syntframe`
+(`cli.py`) instead (D-029).
 
 ## Path safety (D-005)
 
 `project.py` is the single owner of file resolution:
 
-1. Relative arguments resolve against the project root (`video-editor/`).
+1. Relative arguments resolve against the project root: `video-editor/` in a
+   checkout, `~/SyntFrame` for the installed package, or `VIDEO_EDITOR_PROJECT`.
 2. Inputs resolve inside `input/footage/` or `input/resources/<cat>/`;
    media tools additionally accept previous renders under `output/` as
    chain inputs (D-020, via `resolve_chain_input`). The resolved real path
