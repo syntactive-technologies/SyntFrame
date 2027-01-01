@@ -52,10 +52,12 @@ def test_missing_says_how_to_install(
     monkeypatch.delenv(config.ENV_FFMPEG, raising=False)
     monkeypatch.setattr(config.shutil, "which", lambda name: None)
     monkeypatch.setattr(config.sys, "platform", platform)
+    monkeypatch.setattr(config, "installed_dir", lambda: Path("nowhere"))
     with pytest.raises(ToolchainError) as exc_info:
         get_toolchain()
     message = str(exc_info.value)
     assert command in message and config.ENV_FFMPEG in message, message
+    assert ("--install-ffmpeg" in message) == (platform != "darwin"), message
     readme = Path(__file__).resolve().parents[2] / "README.md"
     assert f"`{command}`" in readme.read_text(encoding="utf-8")
 

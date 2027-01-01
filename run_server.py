@@ -4,6 +4,7 @@ Usage:
     python run_server.py                # stdio (production, for MCP hosts)
     python run_server.py --http [port]  # streamable HTTP on 127.0.0.1 (testing, D-007)
     python run_server.py --stop         # stop a running --http server (D-023)
+    python run_server.py --install-ffmpeg  # download FFmpeg if there is none (D-030)
 
 MCP hosts point ``command`` at a Python interpreter and ``args`` at this file;
 no packaging or installation is required (D-009).
@@ -102,6 +103,10 @@ def main(argv: list[str]) -> int:
             _remove_pid_file()
     elif len(argv) > 1 and argv[1] == "--stop":
         return stop()
+    elif len(argv) > 1 and argv[1] == "--install-ffmpeg":
+        from video_editor.ffmpeg_install import main as install_ffmpeg
+
+        return install_ffmpeg()
     else:
         from video_editor.server import main as serve_stdio
 

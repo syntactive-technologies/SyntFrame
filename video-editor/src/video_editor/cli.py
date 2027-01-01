@@ -26,9 +26,17 @@ def main(argv: list[str] | None = None) -> None:
         "--http", metavar="PORT", type=int, nargs="?", const=8765,
         help="serve on http://127.0.0.1:PORT/mcp instead, for testing (default: 8765)",
     )
+    parser.add_argument(
+        "--install-ffmpeg", action="store_true",
+        help="download FFmpeg for SyntFrame, if there is none yet, and stop",
+    )
     parser.add_argument("--version", action="version", version=f"syntframe {__version__}")
     arguments = parser.parse_args(argv)
 
+    if arguments.install_ffmpeg:
+        from . import ffmpeg_install
+
+        raise SystemExit(ffmpeg_install.main())
     if arguments.project is not None:
         if not arguments.project.strip():
             parser.error("--project needs a folder")

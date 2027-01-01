@@ -629,3 +629,16 @@ Numbered sequentially; superseded decisions are marked, never deleted.
 - **Consequences:** existing setups keep their folder. The import name stays
   `video_editor`. Path containment (D-005) is unchanged and applies to the
   chosen folder. FFmpeg still has to be installed separately.
+
+## D-030 — FFmpeg is downloaded only when someone asks for it
+
+- **Context:** FFmpeg is the largest manual step of an install. A download at
+  first use would run a large program nobody agreed to, and could outlast the
+  time a host waits for a server to start.
+- **Decision:** `--install-ffmpeg` downloads one fixed BtbN GPL build per
+  system (Windows and Linux, x64 and arm64), checks its SHA256, tries it, and
+  puts it in the user's data folder. That is outside the project folder, so
+  tools cannot write to it. It extends D-008: env vars → `PATH` → this build.
+- **Consequences:** the build has to be renewed within two years, when BtbN
+  removes it. macOS has no such build and keeps Homebrew. SyntFrame does not
+  distribute FFmpeg itself; its licence is kept next to the programs.

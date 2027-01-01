@@ -101,3 +101,12 @@ jobs:
           env/*/syntframe --project films < /dev/null
           test -d films/input/footage
           test -d films/output
+
+      # The runners have no FFmpeg, so the server must use the downloaded one.
+      - name: Install FFmpeg with the command
+        working-directory: ${{ runner.temp }}
+        run: |
+          if command -v ffmpeg; then exit 1; fi
+          env/*/syntframe --install-ffmpeg
+          env/*/syntframe --install-ffmpeg | grep "already there"
+          env/*/syntframe --project films < /dev/null 2>&1 | grep "toolchain OK"
