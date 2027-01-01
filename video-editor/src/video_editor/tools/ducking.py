@@ -57,9 +57,12 @@ def window_powers(source: Path) -> list[float]:
 
 
 def loud_ranges(
-    powers: list[float], bridge: float = _BRIDGE
+    powers: list[float], bridge: float = _BRIDGE, range_db: float = _RANGE_DB
 ) -> list[tuple[float, float]]:
-    """Merge the windows that are loud enough into (start, end) seconds."""
+    """Merge the windows that are loud enough into (start, end) seconds.
+
+    A window counts down to *range_db* below the typical loud level.
+    """
     floor = 10 ** (_FLOOR_DB / 10)
     audible = [power for power in powers if power > floor]
     if not audible:
@@ -68,7 +71,7 @@ def loud_ranges(
     # not pull the reference down to the level of the background noise.
     gate = sum(audible) / len(audible) / 10
     loud = [power for power in audible if power > gate]
-    limit = max(sum(loud) / len(loud) * 10 ** (-_RANGE_DB / 10), floor)
+    limit = max(sum(loud) / len(loud) * 10 ** (-range_db / 10), floor)
 
     runs: list[list[int]] = []
     for index, power in enumerate(powers):

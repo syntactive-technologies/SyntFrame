@@ -32,6 +32,7 @@ from .tools import (
     noise,
     outputs,
     overlay_video,
+    pauses,
     registry,
     spotlight_video,
     stabilize,
@@ -82,6 +83,7 @@ SERVER_INSTRUCTIONS = (
     "Replace a green or blue screen with replace_background. "
     "Clean up hiss and hum with reduce_noise, and shaky footage with "
     "stabilize_video. "
+    "Cut out the pauses in speech in one call with remove_pauses. "
     "Find where to cut with find_cut_points (shot changes and pauses in the "
     "sound). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
@@ -136,6 +138,7 @@ def create_server() -> MCPServer:
     analysis.register(server)
     cut_points.register(server)
     noise.register(server)
+    pauses.register(server)
     stabilize.register(server)
     registry.register(server)
     timeline.register(server)

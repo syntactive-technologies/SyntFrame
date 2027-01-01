@@ -302,6 +302,9 @@ versioning follows semantic versioning once the first release is cut.
   screens. Timeline projects also accept still images, such as a logo, with
   `duration_frames`. Clips without a layout render as before. New tests:
   `tests/test_timeline_layout.py`. The tool count is now 64.
+- **Removing pauses:** `remove_pauses` cuts the pauses out of speech in one
+  call, keeping picture and sound together. New tests:
+  `tests/test_remove_pauses.py`. The tool count is now 65.
 
 ### Fixed
 - Upright phone videos, which are stored sideways, keep their shape in
