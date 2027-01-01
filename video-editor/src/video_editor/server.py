@@ -33,6 +33,7 @@ from .tools import (
     outputs,
     overlay_video,
     pauses,
+    montage,
     reframe,
     registry,
     speech,
@@ -89,6 +90,7 @@ SERVER_INSTRUCTIONS = (
     "Turn speech into an .srt subtitle file with create_subtitles; with "
     "word_times, add_captions can highlight each word as it is said. "
     "Cut out the pauses in speech in one call with remove_pauses. "
+    "Cut clips to the beat of a song in one call with create_montage. "
     "Find where to cut with find_cut_points (shot changes and pauses in the "
     "sound). "
     "Analyze audio with analyze_audio (duration, estimated tempo/BPM, onsets, "
@@ -147,6 +149,7 @@ def create_server() -> MCPServer:
     noise.register(server)
     pauses.register(server)
     reframe.register(server)
+    montage.register(server)
     speech.register(server)
     stabilize.register(server)
     registry.register(server)
