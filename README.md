@@ -9,7 +9,7 @@ shell commands.
 
 ## Feature highlights
 
-- **68 tools across 9 groups**: inspection, editing, effects, outputs,
+- **69 tools across 9 groups**: inspection, editing, effects, outputs,
   captions, composition, audio analysis, asset provenance, and timeline
   projects.
 - **Non-destructive by design**: input files are never modified or moved,
@@ -89,6 +89,9 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 
    The only direct dependency is the official `mcp` SDK; the rest are
    transitive requirements pinned for a reproducible install.
+
+   Optional: `pip install -r requirements-speech.txt` adds speech recognition
+   for `create_subtitles` (not yet possible on Python 3.15).
 3. Make sure `ffmpeg` and `ffprobe` are on PATH, or point the server at them
    with `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` environment
    variables. The exact build we develop and test against (download URL +
@@ -103,6 +106,7 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 .
 ├── run_server.py               # entrypoint: stdio (default), --http, --stop
 ├── requirements.txt            # pip dependencies (direct: mcp)
+├── requirements-speech.txt     # optional: speech recognition
 ├── ffmpeg.pin                  # pinned FFmpeg build (URL + SHA256)
 ├── README.md
 ├── LICENSE                     # Apache 2.0
@@ -164,7 +168,7 @@ the recorded process tree, including any FFmpeg children (D-023).
 
 ## Tools
 
-**68 tools** are implemented. Full specifications (parameters, returns,
+**69 tools** are implemented. Full specifications (parameters, returns,
   errors) are in [video-editor/docs/MCP_TOOLS.md](video-editor/docs/MCP_TOOLS.md).
 Groups, in registration order:
 
@@ -248,6 +252,7 @@ Groups, in registration order:
 | Tool | Purpose |
 | --- | --- |
 | `analyze_audio` | Duration, estimated tempo/BPM, onsets, and loudness profile of any audio track |
+| `create_subtitles` | Recognise speech and write it as an `.srt` file (optional install) |
 | `remove_pauses` | Cut the pauses out of speech in one call |
 | `find_cut_points` | Shot changes and pauses, as times to cut at |
 | `reduce_noise` | Remove steady noise such as hiss and hum; learns the noise from a pause |
@@ -311,7 +316,7 @@ Groups, in registration order:
 
 ## Status
 
-- **68 tools** registered across 9 groups.
+- **69 tools** registered across 9 groups.
 - GitHub Actions runs the test suite on Windows and Linux with Python 3.13,
   3.14, and 3.15.
 

@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 68 tools are **implemented** and registered by `create_server()`
+All 69 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 68 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video`, `replace_background`, `reframe_video` (composition), `analyze_audio`, `find_cut_points`, `remove_pauses`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
+`annotate_video`, `replace_background`, `reframe_video` (composition), `analyze_audio`, `find_cut_points`, `create_subtitles`, `remove_pauses`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1200,6 +1200,41 @@ picture and pauses in the sound. Read-only.
 
 **Errors:** path-safety violations; file not found; not a video or audio file
 with a known duration; values out of range; FFmpeg failure.
+
+### `create_subtitles`
+
+Recognise the speech in a video or audio file and write it as an `.srt` file,
+which `add_captions` can burn in (`subtitle_file`).
+
+It needs an optional package: `python -m pip install -r requirements-speech.txt`.
+Recognition runs on this computer, and nothing is uploaded. The first use of a
+model downloads it.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `input` | string | *(required)* | Must live under `input/footage/`, `input/resources/<category>/`, or `output/`. |
+| `language` | string | detected | A code such as `en`, `nl` or `de`. |
+| `model` | string | `small` | `tiny` (75 MB), `base` (145 MB), `small` (480 MB), `medium` (1.5 GB), `turbo` (1.6 GB) or `large-v3` (3 GB). Larger ones make fewer mistakes, but are slower. |
+| `line_length` | integer | what fits the picture, at most `42` | Letters per line (10–80). Vertical videos get shorter lines. |
+| `lines` | integer | `2` | Lines per subtitle (1 or 2). |
+| `output_name` | string | `<input stem>.srt` | Bare filename in `output/`. Never overwritten. |
+
+- Names, rare words and unclear speech are often wrong. Read the text, and
+  correct the file before burning it in.
+- Subtitles end at pauses, sentences and clauses where possible, and stay on
+  screen for at most about six seconds.
+- Do this after cutting and reframing: the times and the line length depend on
+  them.
+- Recognition counts towards `VIDEO_EDITOR_EDIT_TIMEOUT` (600 seconds). Long
+  recordings may need a smaller model or a higher limit.
+- It uses the processor, not the graphics card.
+
+**Returns:** `input`, `output`, `language`, `language_confidence` (0–1), `model`,
+`subtitle_count`, and `subtitles`: `{start, end, text}`, at most 300.
+
+**Errors:** the package is not installed; the model cannot be downloaded; no
+sound, or no speech found; values out of range; output name invalid or already
+exists.
 
 ### `remove_pauses`
 

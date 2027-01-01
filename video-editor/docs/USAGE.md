@@ -38,6 +38,16 @@ python -m pip install -r requirements.txt
 
 The only direct pip dependency is `mcp` (>=2.3, <3).
 
+Optional: speech recognition, for `create_subtitles`. It takes about 370 MB, and
+the first use of a model downloads that too (480 MB for the default). It runs on
+your computer; nothing is uploaded.
+
+```bash
+python -m pip install -r requirements-speech.txt
+```
+
+Python 3.15 cannot install it yet, because `onnxruntime` has no build for it.
+
 ### 3. Install FFmpeg
 
 Both `ffmpeg` and `ffprobe` must be available on `PATH`. Verify the installation:
@@ -178,5 +188,6 @@ See `MCP_TOOLS.md` for the full tool reference.
 | `output exists` | The server refuses to overwrite existing files (D-003). Choose a new `output_name` or remove the old output yourself. |
 | `font '...' not found` on Linux | Run `fc-list : family` for the installed names. Named fonts need the `fc-match` command (package `fontconfig`); a font file path always works. |
 | Small empty box at the end of a caption line | A bug in FFmpeg 8.0, which Ubuntu 26.04 packages. Use FFmpeg 8.1 or newer. |
+| `create_subtitles needs the optional package faster-whisper` | Run `python -m pip install -r requirements-speech.txt` in the server's environment, then restart the server. |
 | Truncation or missing audio in concatenation | Inspect the input streams with `get_media_info` and check the server logs. |
 | Server won't start under a host | Check the host logs, executable paths and environment. Run `python run_server.py` manually to inspect any startup traceback. |
