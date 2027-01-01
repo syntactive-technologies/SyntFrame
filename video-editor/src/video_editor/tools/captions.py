@@ -123,10 +123,11 @@ _FONT_ALIASES = {
     "verdana bold": "verdanab.ttf",
 }
 
-# drawtext color values: #RGB / #RRGGBB / #RRGGBBAA, 0xRRGGBB(AA), or a
+# Color values: #RGB(A) / #RRGGBB(AA), 0xRRGGBB(AA), or a
 # plain named color (white, black, yellow, ...).
 _COLOR_RE = re.compile(
-    r"^(#[0-9a-fA-F]{3,8}|0x[0-9a-fA-F]{6,8}|[A-Za-z][A-Za-z]{1,23})$"
+    r"^(#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})"
+    r"|0x(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|[A-Za-z]{2,24})$"
 )
 
 _ALIGNMENTS = ("top", "center", "bottom")
@@ -360,12 +361,17 @@ def _resolve_font_variant(base: Path, bold: bool, italic: bool) -> Path:
 
 
 def _check_color(raw: Any, label: str) -> str:
+    """Validate a color and return it in a form FFmpeg reads."""
     if not isinstance(raw, str) or not _COLOR_RE.match(raw.strip()):
         raise ToolError(
             f"{label} must be a color: #RGB/#RRGGBB/#RRGGBBAA, 0xRRGGBB(AA), "
             f"or a named color like white; got {raw!r}"
         )
-    return raw.strip()
+    color = raw.strip()
+    if color.startswith("#") and len(color) <= 5:
+        # FFmpeg does not know the short form, where #FA0 means #FFAA00.
+        color = "#" + "".join(digit * 2 for digit in color[1:])
+    return color
 
 
 def _apply_alpha(color: str, opacity: float, *, strict: bool = False, label: str = "color") -> str:
