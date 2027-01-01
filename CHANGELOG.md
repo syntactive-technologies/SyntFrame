@@ -13,6 +13,8 @@ versioning follows semantic versioning once the first release is cut.
   `~/SyntFrame`, or in the folder given with `--project` or
   `VIDEO_EDITOR_PROJECT`. A checkout with `run_server.py` works as before. New
   tests: `tests/test_project_folder.py`.
+- When FFmpeg is missing, the error says how to install it on the user's system.
+  The README has the same commands.
 - Project scaffolding under `video-editor/`: input/output trees, `src/`,
   `tests/`, `docs/`, progress-tracking files, `requirements.txt`.
 - Documentation: `README.md`, `docs/ARCHITECTURE.md`, `docs/MCP_TOOLS.md`,

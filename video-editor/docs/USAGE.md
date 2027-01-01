@@ -3,8 +3,16 @@
 ## Install with one command
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and
-FFmpeg (`ffmpeg` and `ffprobe` on PATH). This command downloads SyntFrame and
-shows its version:
+FFmpeg. SyntFrame does not include FFmpeg; install it with:
+
+| System | Command |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| Debian, Ubuntu | `sudo apt install ffmpeg fontconfig` |
+| macOS (not tested) | `brew install ffmpeg-full && brew link --force ffmpeg-full` |
+
+In a new terminal, `ffmpeg -version` and `ffprobe -version` should now both
+work. This command downloads SyntFrame and shows its version:
 
 ```
 uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version
@@ -107,10 +115,11 @@ ffprobe -version
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install ffmpeg
+sudo apt install ffmpeg fontconfig
 ```
 
-On Windows, install an FFmpeg build and add its `bin` directory to `PATH`.
+On Windows, run `winget install Gyan.FFmpeg`, or install another FFmpeg build
+and add its `bin` directory to `PATH`.
 
 Alternatively, set the executable paths explicitly.
 
@@ -230,7 +239,7 @@ See `MCP_TOOLS.md` for the full tool reference.
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `ffmpeg not found` at startup | Add FFmpeg to `PATH` or set `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` in the server's environment. |
+| `ffmpeg was not found on PATH` | Install FFmpeg (see the top of this page) and restart the host. If it is installed, add it to `PATH` or set `VIDEO_EDITOR_FFMPEG` and `VIDEO_EDITOR_FFPROBE` in the server's environment. |
 | `path escapes project root` | Use a path within the project root. For source media, use a relative path under `input/`. |
 | `output exists` | The server refuses to overwrite existing files (D-003). Choose a new `output_name` or remove the old output yourself. |
 | `font '...' not found` on Linux | Run `fc-list : family` for the installed names. Named fonts need the `fc-match` command (package `fontconfig`); a font file path always works. |

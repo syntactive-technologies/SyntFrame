@@ -81,8 +81,16 @@ Simple fade-in, music overlay and fade-out. The most basic form of video editing
 ### With one command
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, and
-FFmpeg (`ffmpeg` and `ffprobe` on PATH). This command downloads SyntFrame and
-shows its version:
+FFmpeg. SyntFrame does not include FFmpeg; install it with:
+
+| System | Command |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| Debian, Ubuntu | `sudo apt install ffmpeg fontconfig` |
+| macOS (not tested) | `brew install ffmpeg-full && brew link --force ffmpeg-full` |
+
+In a new terminal, `ffmpeg -version` and `ffprobe -version` should now both
+work. This command downloads SyntFrame and shows its version:
 
 ```
 uvx --from git+https://github.com/syntactive-technologies/SyntFrame syntframe --version
