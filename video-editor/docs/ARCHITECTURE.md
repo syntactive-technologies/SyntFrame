@@ -93,6 +93,7 @@ src/video_editor/
     ├── freeze.py      # shared freeze timing, audio gap and render
     ├── analysis.py    # analyze_audio
     ├── cut_points.py  # find_cut_points (shot changes and pauses)
+    ├── montage.py     # create_montage (cuts on the beat; see media/beats.py)
     ├── pauses.py      # remove_pauses (cuts pauses out of speech)
     ├── noise.py       # reduce_noise (hiss, hum)
     ├── reframe.py     # reframe_video (vertical and other shapes)

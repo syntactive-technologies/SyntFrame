@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 69 tools are **implemented** and registered by `create_server()`
+All 70 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -13,7 +13,7 @@ All 69 tools are **implemented** and registered by `create_server()`
 `list_output_files`, `get_output_info`, `delete_output`, `rename_output`
 (M4 output), `add_captions` (captions), `compose_media`, `overlay_video`,
 `wipe_video`, `spotlight_video`,
-`annotate_video`, `replace_background`, `reframe_video` (composition), `analyze_audio`, `find_cut_points`, `create_subtitles`, `remove_pauses`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
+`annotate_video`, `replace_background`, `reframe_video` (composition), `analyze_audio`, `find_cut_points`, `create_subtitles`, `remove_pauses`, `create_montage`, `reduce_noise`, `stabilize_video` (analysis and repair), `register_asset`, `list_assets`,
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
@@ -1243,6 +1243,51 @@ model downloads it.
 **Errors:** the package is not installed; the model cannot be downloaded; no
 sound, or no speech found; values out of range; output name invalid or already
 exists.
+
+### `create_montage`
+
+Cut clips to the beat of a piece of music, in one render.
+
+```json
+{
+  "clips": ["input/footage/beach.mp4", {"input": "input/footage/drone.mp4", "start": 12.5}],
+  "music": "input/resources/audio/song.mp3",
+  "beats_per_clip": 4,
+  "duration": 30
+}
+```
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `clips` | (string \| object)[] | *(required)* | 1–50 videos in the order to show them: paths, or `{input, start}` with the second to begin at. |
+| `music` | string | *(required)* | An audio file, or a video with sound. |
+| `beats_per_clip` | integer | `4` | How long each clip shows (1–32). 4 is one bar in most music. |
+| `duration` | number | `30` | Seconds (1–1200), approximately: the montage ends on a beat, or earlier when the music does. |
+| `music_start` | number | `0` | Skip this many seconds of the music. The montage begins at the first bar after it. |
+| `aspect` | string | that of the first clip | Such as `16:9` or `9:16`. |
+| `resolution` | integer | that of the first clip | The shorter side, 240–2160. |
+| `output_name` | string | `<music stem>_montage.mp4` | Bare filename in `output/`. Never overwritten. |
+
+- The list of clips repeats until the montage is long enough, each time with
+  another part of the clip. One long video is enough as well.
+- Without `start`, the parts are spread over the clip. They avoid its own shot
+  changes, which would be off the beat. With `start`, each turn continues where
+  the last one stopped.
+- Clips with another shape are cropped to fill the frame. Use `reframe_video`
+  first to choose what stays in view. The sound of the clips is not used.
+- Cuts are on the video frame nearest to the beat. The music fades out at the end.
+- Very fast music can be counted at half its tempo. If the cuts come too slowly,
+  use fewer `beats_per_clip`. Bars are taken to have four beats, and which beat
+  starts them is a guess.
+
+**Returns:** the shared render result without `input`, plus `music`,
+`music_start` (where in the music it begins), `bpm`, `beats_clear` (`false` when
+the music has no clear rhythm, so that the beats may be wrong), `width`,
+`height`, `shot_count`, and `shots`: `{time, input, source_start}`.
+
+**Errors:** no beat found; a clip without picture, or too short for its turn;
+music without sound; more than 300 shots; values out of range; output name
+invalid or already exists.
 
 ### `remove_pauses`
 
