@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-All 65 tools are **implemented** and registered by `create_server()`
+All 67 tools are **implemented** and registered by `create_server()`
 (`src/video_editor/server.py`) in this order: `list_input_files`,
 `get_media_info`, `get_project_status` (M3 inspection), `trim_video`,
 `concatenate_videos`, `extract_audio` (M4 editing), `extract_thumbnail`, `preview_frames`,
@@ -17,7 +17,7 @@ All 65 tools are **implemented** and registered by `create_server()`
 `get_asset_info`,
 `get_asset_history` (asset registry), and `create_timeline_project`,
 `add_timeline_clip`, `update_timeline_clip`, `remove_timeline_clip`,
-`set_timeline_clip_layout`, `set_timeline_transition`, `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
+`set_timeline_clip_layout`, `set_timeline_title`, `remove_timeline_title`, `set_timeline_transition`, `add_timeline_track`, `build_timeline`, `list_timeline_projects`,
 `get_timeline_project`, `delete_timeline_project`, `render_composite` (timeline). The server
 identifies itself as **`video-editor` v0.1.0**.
 
@@ -1546,6 +1546,56 @@ Split screen: on two video tracks, `position` `left` and `right`, both with
 **Errors:** project not found; unknown clip id; clip on an audio track; no
 settings; a setting out of range. The project is then left unchanged.
 
+### `set_timeline_title`
+
+Add a title to a project, or change one: text on top of all clips, rendered by
+`render_composite`.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `text` | string | *(required for a new title)* | Up to 200 characters. A line break starts a new line. |
+| `title_id` | string | *(a new title)* | Change this title; omitted settings stay as they are. |
+| `subtitle` | string | none | Smaller text below it. An empty string removes it. |
+| `start_frame` | integer | `0` | In timeline frames. |
+| `duration_frames` | integer | four seconds | In timeline frames. |
+| `style` | string | `title` | `title`: large, in the centre, with a soft shadow. `lower_third`: smaller, in a dark box at the bottom left, sliding in. |
+| `position` | string | from the style | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`. |
+| `size` | number | `0.12` / `0.06` | Font size as a fraction of the shorter side of the frame (0.02–0.5). |
+| `color` | string | `white` | `#RRGGBB`, `#RRGGBBAA` or a name. |
+| `background` | string | `none` / `#000000B0` | Colour of the box; `none` gives a soft shadow instead. |
+| `font` | string | Arial or the closest font | A font name or file. |
+| `animation` | string | `fade` / `slide` | How it appears: `fade`, `slide` (from the left) or `none`. |
+
+- Text is wrapped, and made smaller where needed, to stay inside the frame.
+- Letters that the font does not have, such as Japanese in Arial, show as empty
+  boxes. Pass a `font` that has them.
+- A title over a part without clips is shown on black, and one after the last
+  clip makes the video longer. So a title card needs no clip: start the first
+  clip later. A project still needs at least one clip.
+- Titles stay where they are when clips move, for example after
+  `set_timeline_transition`.
+- When `render_composite` gets `clip_ids`, titles after the last of those clips
+  are left out.
+
+**Returns:** `project` and the stored `title`, with only the settings given.
+
+**Errors:** unknown project or title; missing or too long text; invalid values;
+font not found.
+
+### `remove_timeline_title`
+
+Remove a title from a project. Its id is never reused.
+
+| Param | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `name` | string | *(required)* | Project name. |
+| `title_id` | string | *(required)* | For example `title_1`. |
+
+**Returns:** `project`, `title_id`, `removed`, and the removed `title`.
+
+**Errors:** unknown project or title.
+
 ### `set_timeline_transition`
 
 Blend a clip into the clip before it on the same track. `render_composite`
@@ -1646,10 +1696,12 @@ clips on different video tracks can overlap, and all audio is mixed. Use
   decides the canvas size when there are no videos.
 - **Transitions:** clips joined with `set_timeline_transition` blend into each
   other.
+- **Titles:** text from `set_timeline_title` is drawn on top of all clips.
 - **Sound:** the audio of every selected clip is mixed at the clip's `volume`,
   including the sound of video clips. Where nothing plays, the output is
   silent; it always has an audio track.
-- **Length:** up to the end of the last selected clip, at the project's `fps`.
+- **Length:** up to the end of the last selected clip, or of the last title when
+  all clips are rendered, at the project's `fps`.
 - Always re-encoded (libx264 CRF 18 + AAC 192k). Each clip is probed again at
   render time, and the render is recorded in the project's build history.
 

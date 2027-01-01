@@ -20,6 +20,8 @@ records the render in the project's build history (advisory, D-019).
 """
 from __future__ import annotations
 
+import dataclasses
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import project, timeline
-from . import compositor, composite_audio_graph, composite_graph
+from . import compositor, composite_audio_graph, composite_graph, title_graph
+from .captions import _make_tmp_dir
 from .common import (
     _AUDIO_ARGS,
     _FASTSTART,
@@ -51,12 +54,14 @@ def register(server: MCPServer) -> None:
             "video tracks may overlap in time, top tracks drawn over "
             "lower ones; set_timeline_clip_layout places a clip in part of "
             "the frame; clips joined with set_timeline_transition blend into "
-            "each other), and all audio inputs are mixed over a silence "
+            "each other), titles from set_timeline_title are drawn on top, "
+            "and all audio inputs are mixed over a silence "
             "base. The output is re-encoded (libx264 CRF 18 + AAC 192k) "
             "at the project's fps and always carries an audio stream "
             "(pure silence when no audio inputs are present). Pass "
             "<clip_ids> to render a subset (default: every clip in the "
-            "project, in document order). Every clip is re-probed before "
+            "project, in document order); titles after the last of those clips "
+            "are then left out. Every clip is re-probed before "
             "rendering; placement errors from validation refuse the "
             "render. Renders go to output/ as bare filenames and are "
             "never overwritten; the default name is '<project>_composite.mp4'."
@@ -117,27 +122,54 @@ def register(server: MCPServer) -> None:
         # input_index == position in paths, i.e. the -i order below.
         plan = compositor.plan_composite(data, ordered_ids, summaries)
 
+        # Titles can go on after the last clip, for closing credits. Not when
+        # only some clips are rendered: the titles of the others would follow.
+        titles = data.get("titles") or []
+        end = max((t["start_frame"] + t["duration_frames"] for t in titles), default=0)
+        if clip_ids is None and end > plan.total_frames:
+            plan = dataclasses.replace(
+                plan, total_frames=end, duration_seconds=end / plan.fps
+            )
+        titles = [t for t in titles if t["start_frame"] < plan.total_frames]
+
         out_path = _resolve_output(output_name, default=f"{name}_composite.mp4")
 
         argv: list[str] = ["-hide_banner", "-loglevel", "error", "-n"]
         for path in paths:
             argv += ["-i", str(path)]
-        filter_complex = ";".join(
-            [
-                composite_graph.build_video_filter_graph(plan),
+        tmp_dir = _make_tmp_dir() if titles else None
+        try:
+            size = plan.output_width, plan.output_height
+            images = [
+                title_graph.draw(title, index, *size, tmp_dir)
+                for index, title in enumerate(titles)
+            ]
+            for image in images:
+                argv += ["-i", str(image.path)]
+            graph = [
+                composite_graph.build_video_filter_graph(
+                    plan, output="untitled" if images else "vout"
+                ),
+                *title_graph.title_filters(
+                    images, first_input=len(paths), fps=plan.fps,
+                    width=size[0], height=size[1],
+                    source="untitled", output="vout",
+                ),
                 composite_audio_graph.build_audio_filter_graph(plan),
             ]
-        )
-        argv += [
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[vout]",
-            "-map",
-            "[aout]",
-        ]
-        argv += _VIDEO_ARGS + _AUDIO_ARGS + _FASTSTART + [str(out_path)]
-        _run_ffmpeg_or_raise(argv)
+            argv += [
+                "-filter_complex",
+                ";".join(graph),
+                "-map",
+                "[vout]",
+                "-map",
+                "[aout]",
+            ]
+            argv += _VIDEO_ARGS + _AUDIO_ARGS + _FASTSTART + [str(out_path)]
+            _run_ffmpeg_or_raise(argv)
+        finally:
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
         result = _render_result(
             paths[0], out_path, sources=paths, tool="render_composite"
@@ -163,6 +195,18 @@ def register(server: MCPServer) -> None:
                     "layout": layer.layout,
                 }
                 for layer in plan.video_layers
+            ],
+            "titles": [
+                {
+                    "title_id": title["id"],
+                    "text": title["text"],
+                    "timeline_start_frame": title["start_frame"],
+                    "timeline_end_frame": min(
+                        title["start_frame"] + title["duration_frames"],
+                        plan.total_frames,
+                    ),
+                }
+                for title in titles
             ],
             "audio_input_count": len(plan.audio_inputs),
         }

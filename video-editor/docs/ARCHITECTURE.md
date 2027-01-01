@@ -51,6 +51,7 @@ src/video_editor/
 ├── timing.py          # exact source/timeline frame arithmetic and source trim
 │                      # validation, shared by add/update/validate/build (D-027)
 ├── layout.py          # where a timeline clip goes in the frame
+├── titles.py          # settings and styles of timeline titles
 ├── transitions.py     # transition names shared by wipe_video and timelines
 ├── config.py          # ffmpeg/ffprobe executable discovery (env → PATH)
 ├── media/
@@ -94,7 +95,8 @@ src/video_editor/
     ├── stabilize.py   # stabilize_video (camera shake)
     ├── registry.py    # register_asset, list_assets, get_asset_info,
     │                  # get_asset_history (D-018)
-    └── timeline.py    # create/add/update/remove/layout/transition/add_track/build/list/get/
+    ├── title_graph.py # draws timeline titles for render_composite
+    └── timeline.py    # create/add/update/remove/layout/title/transition/add_track/build/list/get/
                        # delete timeline projects (M5.1..M5.2, D-020..D-022)
 ```
 

@@ -11,8 +11,8 @@ expressions.
 Scope, strictly: graph construction only. This module never imports
 FFmpeg or any rendering helper, never reads or writes files, never
 executes a subprocess, and is not registered as an MCP tool. Audio
-graphs, mixing, volume, titles, and keyframes are later
-increments. Callers pass the plan's inputs as ``-i`` in ``input_index``
+graphs, mixing, volume, and keyframes are later
+increments; titles are in :mod:`.title_graph`. Callers pass the plan's inputs as ``-i`` in ``input_index``
 order and map the final ``[vout]`` label.
 
 Conventions reused from the existing codebase:
@@ -450,12 +450,12 @@ def _joined_chain(
     return parts, frame.x, frame.y
 
 
-def build_video_filter_graph(plan: CompositePlan) -> str:
+def build_video_filter_graph(plan: CompositePlan, output: str = "vout") -> str:
     """Return the deterministic FFmpeg video ``filter_complex`` graph.
 
     The graph assumes the plan's inputs are supplied as ``-i`` arguments
-    in ``input_index`` order and that the caller maps the final
-    ``[vout]`` label. It is video-only: audio inputs, volumes, and
+    in ``input_index`` order and that the caller uses the final
+    ``[vout]`` label, or *output* instead. It is video-only: audio inputs, volumes, and
     sample rates in the plan are ignored. Identical plans produce
     byte-identical strings.
     """
@@ -520,7 +520,7 @@ def build_video_filter_graph(plan: CompositePlan) -> str:
             parts.extend(chains)
         start = _format_seconds(group[0].timeline_start_frame, project_fps)
         end = _format_seconds(group[-1].timeline_end_frame, project_fps)
-        output_label = "vout" if position == len(groups) - 1 else f"comp{position}"
+        output_label = output if position == len(groups) - 1 else f"comp{position}"
         parts.append(
             f"[{previous}][{layer_label}]overlay=x={x}:y={y}"
             f":eof_action=pass:shortest=0"

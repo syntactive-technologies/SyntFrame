@@ -1,6 +1,6 @@
 """Timeline tools (M5.2): persistent, placed clip sequences (D-021, D-022).
 
-Eleven tools manage timeline projects and build them into renders:
+Thirteen tools manage timeline projects and build them into renders:
 
 * ``create_timeline_project`` — start a named project under ``projects/``
   with the two default tracks (D-022).
@@ -10,6 +10,7 @@ Eleven tools manage timeline projects and build them into renders:
   clip's placement; changes are validated before anything is written.
 * ``set_timeline_clip_layout`` — place a clip in part of the frame.
 * ``set_timeline_transition`` — join two touching clips with a transition.
+* ``set_timeline_title`` / ``remove_timeline_title`` — text on top of the clips.
 * ``add_timeline_track`` — add another video or audio track.
 * ``build_timeline`` — validate the document, render the selected clips, in
   order, into ``output/`` using the shared ``run_concat`` join strategy
@@ -32,6 +33,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import project, timeline
+from .captions import _check_color, _resolve_font
 from .common import (
     _probe_summary,
     _rel,
@@ -292,6 +294,82 @@ def register(server: MCPServer) -> None:
         return {"project": name, "clip": clip, "moved_clips": moved}
 
     @server.tool(
+        name="set_timeline_title",
+        title="Set timeline title",
+        description=(
+            "Add a title to timeline project <name>: text on top of all clips, "
+            "rendered by render_composite. With <title_id> it changes that "
+            "title instead, and omitted settings stay as they are. <style>: "
+            "'title' (default; large, in the centre) or 'lower_third' (a name "
+            "in a box at the bottom left). <text> is wrapped, and made smaller "
+            "if needed, to fit the frame; a line break starts a new line. "
+            "<subtitle> is a smaller line below it, such as someone's role; an "
+            "empty one removes it. <start_frame> (default 0) and "
+            "<duration_frames> (default: four seconds) are timeline frames. A "
+            "title over a part without clips is shown on black, and one after "
+            "the last clip makes the video longer, for title cards and "
+            "credits. Titles do not move along when clips move. The other "
+            "settings replace those of the style: <position> (top-left, top, "
+            "top-right, left, center, right, bottom-left, bottom, "
+            "bottom-right), <size> (0.02-0.5 of the shorter frame side), "
+            "<color> and <background> (#RRGGBB, #RRGGBBAA or a name; "
+            "background 'none' gives a soft shadow instead of a box), <font> "
+            "(a name or file), and <animation> ('fade', 'slide', 'none')."
+        ),
+    )
+    def set_timeline_title(
+        name: str,
+        text: str | None = None,
+        title_id: str | None = None,
+        subtitle: str | None = None,
+        start_frame: int | None = None,
+        duration_frames: int | None = None,
+        style: str | None = None,
+        position: str | None = None,
+        size: float | None = None,
+        color: str | None = None,
+        background: str | None = None,
+        font: str | None = None,
+        animation: str | None = None,
+    ) -> dict[str, Any]:
+        if color is not None:
+            _check_color(color, "color")
+        if background not in (None, "none"):
+            _check_color(background, "background")
+        if font is not None:
+            _resolve_font(font, "font")
+        try:
+            title = timeline.set_title(
+                name,
+                title_id,
+                {
+                    "text": text, "subtitle": subtitle,
+                    "start_frame": start_frame, "duration_frames": duration_frames,
+                    "style": style, "position": position, "size": size,
+                    "color": color, "background": background, "font": font,
+                    "animation": animation,
+                },
+            )
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "title": title}
+
+    @server.tool(
+        name="remove_timeline_title",
+        title="Remove timeline title",
+        description=(
+            "Remove title <title_id> from timeline project <name>. The id is "
+            "never reused."
+        ),
+    )
+    def remove_timeline_title(name: str, title_id: str) -> dict[str, Any]:
+        try:
+            title = timeline.remove_title(name, title_id)
+        except timeline.TimelineError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"project": name, "title_id": title_id, "removed": True, "title": title}
+
+    @server.tool(
         name="add_timeline_track",
         title="Add timeline track",
         description=(
@@ -388,6 +466,10 @@ def register(server: MCPServer) -> None:
             warnings.append(
                 "build_timeline shows every clip in the full frame; use "
                 "render_composite to render layouts"
+            )
+        if data.get("titles"):
+            warnings.append(
+                "build_timeline does not draw titles; use render_composite"
             )
         if any(clip.get("transition") for clip in clips):
             warnings.append(
