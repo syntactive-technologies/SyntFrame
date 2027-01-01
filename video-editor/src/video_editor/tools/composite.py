@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 import shutil
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,21 @@ from .common import (
     _resolve_output,
     _run_ffmpeg_or_raise,
 )
+from .reframe import _even, _is_hd
 from .timeline import _resolve_clip_path
+
+_PREVIEW_SIDE = 360  # shorter side of a preview, in pixels
+_PREVIEW_ARGS = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"]
+
+
+def _preview_path(name: str) -> Path:
+    """A free name, so that the next preview needs no name either."""
+    number = 1
+    while True:
+        file_name = f"{name}_preview{number}.mp4"
+        if not (project.OUTPUT_DIR / file_name).exists():
+            return _resolve_output(file_name, default=file_name)
+        number += 1
 
 
 def register(server: MCPServer) -> None:
@@ -64,13 +79,19 @@ def register(server: MCPServer) -> None:
             "are then left out. Every clip is re-probed before "
             "rendering; placement errors from validation refuse the "
             "render. Renders go to output/ as bare filenames and are "
-            "never overwritten; the default name is '<project>_composite.mp4'."
+            "never overwritten; the default name is '<project>_composite.mp4'. "
+            "preview=true makes a small, rough version several times faster, to "
+            "check the edit before the full render: same length, fps, layers, "
+            "titles and sound, with the shorter side at most 360 pixels. It is "
+            "named '<project>_preview1.mp4', 2, 3 and so on, and is not listed "
+            "as a build of the project."
         ),
     )
     def render_composite(
         name: str,
         clip_ids: list[str] | None = None,
         output_name: str | None = None,
+        preview: bool = False,
     ) -> dict[str, Any]:
         try:
             data = timeline.load_project(name)
@@ -132,29 +153,48 @@ def register(server: MCPServer) -> None:
             )
         titles = [t for t in titles if t["start_frame"] < plan.total_frames]
 
-        out_path = _resolve_output(output_name, default=f"{name}_composite.mp4")
+        if preview and output_name is None:
+            out_path = _preview_path(name)
+        else:
+            out_path = _resolve_output(output_name, default=f"{name}_composite.mp4")
+
+        size = plan.output_width, plan.output_height
+        # The colours of a preview follow the size of the full render.
+        hd = _is_hd(*size)
+        scale = min(_PREVIEW_SIDE / min(size), 1.0) if preview else 1.0
+        if scale < 1:
+            plan = dataclasses.replace(
+                plan,
+                output_width=_even(Fraction(size[0] * _PREVIEW_SIDE, min(size))),
+                output_height=_even(Fraction(size[1] * _PREVIEW_SIDE, min(size))),
+            )
 
         argv: list[str] = ["-hide_banner", "-loglevel", "error", "-n"]
         for path in paths:
             argv += ["-i", str(path)]
         tmp_dir = _make_tmp_dir() if titles else None
         try:
-            size = plan.output_width, plan.output_height
+            # Drawn at full size, so that a preview breaks the lines the same way.
             images = [
-                title_graph.draw(title, index, *size, tmp_dir)
+                title_graph.draw(title, index, *size, tmp_dir).shrink(scale)
                 for index, title in enumerate(titles)
             ]
             for image in images:
                 argv += ["-i", str(image.path)]
             graph = [
                 composite_graph.build_video_filter_graph(
-                    plan, output="untitled" if images else "vout"
+                    plan, output="untitled" if images else "picture", hd=hd
                 ),
                 *title_graph.title_filters(
                     images, first_input=len(paths), fps=plan.fps,
-                    width=size[0], height=size[1],
-                    source="untitled", output="vout",
+                    width=plan.output_width, height=plan.output_height,
+                    source="untitled", output="picture", hd=hd,
                 ),
+                # Players would take a small picture for BT.601.
+                "[picture]" + (
+                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+                    if hd and scale < 1 else "null"
+                ) + "[vout]",
                 composite_audio_graph.build_audio_filter_graph(plan),
             ]
             argv += [
@@ -165,7 +205,8 @@ def register(server: MCPServer) -> None:
                 "-map",
                 "[aout]",
             ]
-            argv += _VIDEO_ARGS + _AUDIO_ARGS + _FASTSTART + [str(out_path)]
+            argv += _PREVIEW_ARGS if preview else _VIDEO_ARGS
+            argv += _AUDIO_ARGS + _FASTSTART + [str(out_path)]
             _run_ffmpeg_or_raise(argv)
         finally:
             if tmp_dir is not None:
@@ -212,6 +253,10 @@ def register(server: MCPServer) -> None:
         }
         if warnings:
             result["validation_warnings"] = warnings
+
+        if preview:
+            result["preview"] = True
+            return result
 
         # The render already succeeded; a project-record problem must not
         # fail the tool (advisory principle, D-019) — report it as a warning.
